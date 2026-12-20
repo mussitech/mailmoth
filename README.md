@@ -130,7 +130,7 @@ class MailmothError extends Error { status?: number; code?: string }
 
 ## Limits
 
-Free tier, managed by the service: 5 slugs per account by default, more for supporters (unused for 30 days expires; a released slug is locked for 6 months), 200 messages per day and 50 messages per inbox by default, and rate limits on the API and MCP (`429` with `Retry-After`).
+Free tier, managed by the service: 5 slugs per account by default (unused for 30 days expires; a released slug is locked for 6 months), 200 messages per day and 50 messages per inbox by default, and rate limits on the API and MCP (`429` with `Retry-After`).
 
 ## Security and privacy
 
