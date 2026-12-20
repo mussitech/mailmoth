@@ -13,7 +13,7 @@ import {
 } from "./config.ts";
 import { CLIENTS, type InstallDeps, install } from "./install.ts";
 import type { SecretStore } from "./secret-store.ts";
-import { int, isRow, type Row, safeText, str, strings } from "./util.ts";
+import { int, isRow, type Row, safeText, str, strings, verdictOf } from "./util.ts";
 import { waitForMessage } from "./wait.ts";
 
 export interface Io {
@@ -274,7 +274,7 @@ async function messagesCmd(io: Io, args: string[]): Promise<number> {
     for (const otp of strings(extracted.otps)) io.out(`otp: ${safeText(otp, true)}\n`);
     for (const l of links)
       io.out(
-        `link (${safeText(str(l, "kind") ?? "", true)}): ${safeText(str(l, "url") ?? "", true)}\n`,
+        `link (${safeText(str(l, "kind") ?? "", true)}, ${verdictOf(l.verdict)}): ${safeText(str(l, "url") ?? "", true)}\n`,
       );
     io.out(`\n${safeText(str(m, "text") ?? "")}\n`);
     return 0;

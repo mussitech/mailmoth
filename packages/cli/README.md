@@ -117,6 +117,8 @@ interface Message {
   text?: string;       // plain text (not in listMessages)
   otp?: string;        // first extracted code
   links: string[];     // action links: verify, reset, magic (empty in listMessages)
+  linkChecks: { url: string; verdict: "flagged" | "clean" | "unchecked"; notes: string[] }[];
+                       // the same links with the server's verdict: open one only when "clean"
   cursor: string;      // pass as `after` to wait for newer mail
 }
 

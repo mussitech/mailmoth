@@ -10,7 +10,7 @@ import {
   resolveOrigin,
 } from "./config.ts";
 import { createStore, runProgram } from "./secret-store.ts";
-import { int, isRow, type Row, str, strings } from "./util.ts";
+import { int, isRow, type LinkVerdict, type Row, str, strings, verdictOf } from "./util.ts";
 import { getWithRetry, waitForMessage } from "./wait.ts";
 
 export interface MailmothOptions {
@@ -48,6 +48,14 @@ export function withClock(opts: MailmothOptions, clock: Clock): MailmothOptions 
   return opts;
 }
 
+/** An action link with the server's verdict. Open a link only when `verdict` is "clean". */
+export interface LinkCheck {
+  url: string;
+  verdict: LinkVerdict;
+  /** Cautions the server found in the URL itself: `http`, `userinfo`. */
+  notes: string[];
+}
+
 export interface Message {
   id: string;
   to: string;
@@ -61,6 +69,8 @@ export interface Message {
   otp?: string;
   /** Action links (verify, reset, magic). Empty in `listMessages`: use `getMessage` for them. */
   links: string[];
+  /** The same action links with the server-computed verdict. Empty in `listMessages`. */
+  linkChecks: LinkCheck[];
   /** Pass as `after` to `waitForMessage` to wait for mail newer than this one. */
   cursor: string;
 }
@@ -138,7 +148,7 @@ function addressOf(row: Row): string {
   return `${str(row, "slug") ?? ""}${tag ? `+${tag}` : ""}@${MAIL_DOMAIN}`;
 }
 
-function base(row: Row): Omit<Message, "links"> | undefined {
+function base(row: Row): Omit<Message, "links" | "linkChecks"> | undefined {
   const id = str(row, "id");
   const seq = int(row, "seq");
   if (id === undefined || seq === undefined) return undefined;
@@ -158,7 +168,7 @@ function fromItem(row: Row): Message {
   if (b === undefined)
     throw new MailmothError("Unexpected server answer.", { code: "bad_response" });
   const otp = strings(isRow(row.summary) ? row.summary.otps : undefined)[0];
-  return { ...b, links: [], ...(otp === undefined ? {} : { otp }) };
+  return { ...b, links: [], linkChecks: [], ...(otp === undefined ? {} : { otp }) };
 }
 
 /** A message detail: adds the text and the action links. */
@@ -169,12 +179,17 @@ function fromDetail(row: Row): Message {
   const extracted = isRow(row.extracted) ? row.extracted : {};
   const otp = strings(extracted.otps)[0];
   const text = str(row, "text");
-  const links = Array.isArray(extracted.links)
-    ? extracted.links.flatMap((l) => (isRow(l) && typeof l.url === "string" ? [l.url] : []))
+  const linkChecks = Array.isArray(extracted.links)
+    ? extracted.links.flatMap((l) =>
+        isRow(l) && typeof l.url === "string"
+          ? [{ url: l.url, verdict: verdictOf(l.verdict), notes: strings(l.notes) }]
+          : [],
+      )
     : [];
   return {
     ...b,
-    links,
+    links: linkChecks.map((l) => l.url),
+    linkChecks,
     ...(text === undefined ? {} : { text }),
     ...(otp === undefined ? {} : { otp }),
   };

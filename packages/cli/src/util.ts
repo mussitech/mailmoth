@@ -14,6 +14,13 @@ export function int(r: Row, k: string): number | undefined {
   return typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : undefined;
 }
 
+/** The server's verdict for a link; only "clean" is proof. Anything else (or missing) is "unchecked". */
+export type LinkVerdict = "flagged" | "clean" | "unchecked";
+
+export function verdictOf(v: unknown): LinkVerdict {
+  return v === "flagged" || v === "clean" ? v : "unchecked";
+}
+
 export function strings(v: unknown): string[] {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
 }
