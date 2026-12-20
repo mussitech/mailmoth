@@ -1,0 +1,12 @@
+{
+  "name": "mailmoth",
+  "owner": { "name": "Mussi Tech" },
+  "plugins": [
+    {
+      "name": "mailmoth",
+      "source": "./packages/plugin",
+      "description": "Disposable inboxes for tests: create an address, wait for the email, read the OTP.",
+      "homepage": "https://mailmoth.dev"
+    }
+  ]
+}

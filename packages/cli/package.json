@@ -1,0 +1,47 @@
+{
+  "name": "@mussitech/mailmoth",
+  "version": "0.2.1",
+  "description": "Mailmoth CLI and local MCP bridge: disposable inboxes for tests and AI agents.",
+  "license": "MIT",
+  "author": "Mussi Tech",
+  "homepage": "https://mailmoth.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mussitech/mailmoth.git",
+    "directory": "packages/cli"
+  },
+  "bugs": {
+    "url": "https://github.com/mussitech/mailmoth/issues"
+  },
+  "keywords": [
+    "email",
+    "otp",
+    "testing",
+    "disposable-inbox",
+    "mcp",
+    "cli"
+  ],
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "bin": {
+    "mailmoth": "./dist/bin.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json"
+  }
+}

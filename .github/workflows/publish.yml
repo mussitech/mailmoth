@@ -1,0 +1,44 @@
+name: Publish
+
+# Runs only in the public mirror (written by mailmoth-core CI). Public repo + GitHub-hosted runner is what
+# makes npm provenance possible. Push a tag `v<version>` that matches packages/cli/package.json.
+# Auth is npm trusted publishing (OIDC, https://docs.npmjs.com/trusted-publishers): no long-lived token exists.
+# The `npm` environment has Marcelo as required reviewer, so every publish waits for his approval.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write # npm provenance
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: npm CLI with trusted publishing (needs >= 11.5.1)
+        run: npm install -g npm@11.5.1
+      - name: Tag must match package version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          v=$(node -p "require('./packages/cli/package.json').version")
+          [ "$TAG" = "v$v" ] || { echo "::error::tag $TAG does not match version $v"; exit 1; }
+      - name: Build
+        working-directory: packages/cli
+        # shortcut: no lockfile in the thin mirror; exact-pinned build tools, versions mirror mailmoth-core. Move to a lockfile if the toolchain grows.
+        run: |
+          npm install --no-save --ignore-scripts --no-audit --no-fund typescript@7.1.2 @types/node@24.19.5
+          npx tsc -p tsconfig.build.json
+          cp ../../README.md ../../LICENSE .
+      - name: Publish
+        working-directory: packages/cli
+        run: npm publish --access public

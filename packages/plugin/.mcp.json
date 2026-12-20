@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "mailmoth": {
+      "command": "npx",
+      "args": ["-y", "@mussitech/mailmoth@0.2.1", "mcp"]
+    }
+  }
+}
