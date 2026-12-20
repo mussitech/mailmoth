@@ -1,6 +1,6 @@
 {
   "name": "@mussitech/mailmoth",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Mailmoth CLI and local MCP bridge: disposable inboxes for tests and AI agents.",
   "license": "MIT",
   "author": "Mussi Tech",

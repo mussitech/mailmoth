@@ -15,10 +15,15 @@
 
 Reserve `slug@mailmoth.dev` and every `slug+tag@mailmoth.dev` (any tag, unlimited) is yours too. Mail to an address that nobody owns is rejected at SMTP time. Use it to test signup, OTP and password-reset flows without a real mailbox.
 
+- Built for testing apps you own or are authorized to test, not for signing up on real services or accounts you need to keep.
 - Isolated: only your account sees your mail.
 - Messages are deleted 24 hours after they arrive.
 - Attachments are never stored (name and size only).
 - OTP codes and action links are extracted for you.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/mussitech/mailmoth/main/assets/usecase.gif" alt="Animation: in Claude Code, a prompt asks to test the login flow. Claude creates a fresh Mailmoth address, Playwright submits the form, Mailmoth returns the extracted 6-digit code, and the login passes." width="800">
+</p>
 
 ## Quick start
 
@@ -117,6 +122,8 @@ interface Message {
   text?: string;       // plain text (not in listMessages)
   otp?: string;        // first extracted code
   links: string[];     // action links: verify, reset, magic (empty in listMessages)
+  linkChecks: { url: string; verdict: "flagged" | "clean" | "unchecked"; notes: string[] }[];
+                       // the same links with the server's verdict: open one only when "clean"
   cursor: string;      // pass as `after` to wait for newer mail
 }
 

@@ -1,4 +1,4 @@
-export const VERSION = "0.2.1";
+export const VERSION = "0.2.2";
 export const DEFAULT_ORIGIN = "https://mailmoth.dev";
 export const MAIL_DOMAIN = "mailmoth.dev";
 export const KEY_ENV = "MAILMOTH_API_KEY";
