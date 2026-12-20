@@ -9,8 +9,29 @@ import {
   mayUseStoredKey,
   resolveOrigin,
 } from "./config.ts";
+import {
+  type ExpectFilter,
+  type ExpectLink,
+  type ExpectMatch,
+  type ExpectOutcome,
+  type ExpectProgress,
+  type ExpectReason,
+  type ExpectVerdict,
+  expectMessage,
+  type SeenMail,
+  type TermRules,
+} from "./expect.ts";
 import { createStore, runProgram } from "./secret-store.ts";
-import { int, isRow, type LinkVerdict, type Row, str, strings, verdictOf } from "./util.ts";
+import {
+  int,
+  isMessageId,
+  isRow,
+  type LinkVerdict,
+  type Row,
+  str,
+  strings,
+  verdictOf,
+} from "./util.ts";
 import { getWithRetry, waitForMessage } from "./wait.ts";
 
 export interface MailmothOptions {
@@ -75,9 +96,71 @@ export interface Message {
   cursor: string;
 }
 
+export interface ExpectOptions extends CallOptions {
+  /** Ceiling for the whole call, default 30 000. `0` = a check of the mail already there. */
+  timeoutMs?: number;
+  /** A `cursor` from an earlier result. Without it only mail that arrives from this call on counts. */
+  after?: string;
+  /** expect_none: `ok` when nothing matches by the deadline. */
+  none?: boolean;
+  /**
+   * Regexes applied HERE, on your own CPU, never sent to the server. Subject input is capped at 1000
+   * characters and body text at 64 KB, but a catastrophic pattern of yours can still hang your process.
+   * `g`/`y` flags are ignored. Mail that misses is skipped by cursor, never lost.
+   */
+  subjectRegex?: RegExp;
+  bodyRegex?: RegExp;
+}
+
+interface ExpectBase {
+  /** Check this one: `pass` (the expectation held), `fail` (verified it did not) or `unverified` (a mail was not examined). */
+  verdict: ExpectVerdict;
+  /** The mail that matched (the offending one when `reason` is `matched`). `links` is empty: use `getMessage`. */
+  message?: Message;
+  otp?: string;
+  link?: ExpectLink;
+  /** Pass as `after` next time. Undefined only when no server call completed. */
+  cursor?: string;
+  /** What the last server answer saw (at most 5). */
+  seen: SeenMail[];
+  /** Mails stepped past because they could not be read: NOT examined. */
+  skipped: SeenMail[];
+}
+
+/**
+ * The result. Read `verdict`, not `reason === "timeout"` (a timeout after a skipped mail is `unverified`). A miss is a result: `ok: false` with `reason` `timeout`, `no_match`, `matched` (none mode),
+ * `limit` or `unreadable` (a mail could not be examined: never read it as "nothing matched").
+ */
+export type ExpectResult =
+  ({ ok: true } & ExpectBase) | ({ ok: false; reason: ExpectReason } & ExpectBase);
+
+export interface Inbox {
+  readonly address: string;
+  /**
+   * Waits for a mail matching the structured `filter` (terms are matched by the server, no regex there) and
+   * the optional local regexes. Resolves with the verdict, including a miss (`ok: false`); rejects only on
+   * invalid arguments, auth or server errors.
+   */
+  expect(filter?: ExpectFilter, opts?: ExpectOptions): Promise<ExpectResult>;
+}
+
+export type {
+  ExpectFilter,
+  ExpectLink,
+  ExpectMatch,
+  ExpectReason,
+  ExpectVerdict,
+  SeenMail,
+  TermRules,
+};
+
 export class MailmothError extends Error {
   readonly status?: number;
   readonly code?: string;
+  /** On a failed `expect`: the last fully judged cursor (pass it as `after` to resume). */
+  cursor?: string;
+  /** On a failed `expect`: mail that was skipped and never examined. */
+  skipped?: SeenMail[];
   constructor(message: string, opts: { status?: number; code?: string; cause?: unknown } = {}) {
     super(message, opts.cause === undefined ? undefined : { cause: opts.cause });
     this.name = "MailmothError";
@@ -94,6 +177,8 @@ function codeFor(status: number): string {
   switch (status) {
     case 0:
       return "network";
+    case 400:
+      return "invalid_argument";
     case 401:
       return "unauthorized";
     case 403:
@@ -195,6 +280,19 @@ function fromDetail(row: Row): Message {
   };
 }
 
+function resultOf(out: ExpectOutcome): ExpectResult {
+  const base: ExpectBase = {
+    verdict: out.verdict,
+    ...(out.message === undefined ? {} : { message: fromItem(out.message) }),
+    ...(out.otp === undefined ? {} : { otp: out.otp }),
+    ...(out.link === undefined ? {} : { link: out.link }),
+    ...(out.cursor === undefined ? {} : { cursor: out.cursor }),
+    seen: out.seen,
+    skipped: out.skipped,
+  };
+  return out.ok ? { ok: true, ...base } : { ok: false, reason: out.reason, ...base };
+}
+
 export class Mailmoth {
   readonly #opts: MailmothOptions;
   readonly #clock: Clock;
@@ -255,6 +353,56 @@ export class Mailmoth {
     }
   }
 
+  /** A handle on one address (`slug@` = every tag, `slug+tag@` = that tag) with `expect`. */
+  inbox(to: string): Inbox {
+    const { slug, tag } = parse(to);
+    return {
+      address: this.address(slug, tag),
+      expect: (filter, opts) => this.#expect(to, filter, opts),
+    };
+  }
+
+  async #expect(
+    to: string,
+    filter: ExpectFilter | undefined,
+    o: ExpectOptions = {},
+  ): Promise<ExpectResult> {
+    const { slug, tag } = parse(to);
+    if (o.after !== undefined && !/^\d+$/.test(o.after)) {
+      throw invalid("after must be a cursor taken from a result or a Message.");
+    }
+    const timeoutMs = o.timeoutMs ?? 30_000;
+    if (!Number.isFinite(timeoutMs) || timeoutMs < 0) throw invalid("timeoutMs must be 0 or more.");
+    const { client, key } = await this.#api();
+    const timer = AbortSignal.timeout(timeoutMs + 15_000); // the call's own grace on top of the deadline
+    const signal = o.signal === undefined ? timer : AbortSignal.any([o.signal, timer]);
+    const progress: ExpectProgress = { skipped: [] };
+    try {
+      const out = await expectMessage(
+        { client, now: this.#clock.now, sleep: (ms) => this.#clock.sleep(ms, signal), signal },
+        {
+          slug,
+          tag,
+          filter,
+          after: o.after,
+          timeoutMs,
+          none: o.none === true,
+          ...(o.subjectRegex === undefined ? {} : { subject: o.subjectRegex }),
+          ...(o.bodyRegex === undefined ? {} : { body: o.bodyRegex }),
+          key,
+          progress,
+        },
+      );
+      return resultOf(out);
+    } catch (err) {
+      const mapped = this.#map(err, o.signal, timer, timedOut(to, timeoutMs));
+      // Resume point: where the last fully judged mail ended, and what was skipped unexamined.
+      if (progress.cursor !== undefined) mapped.cursor = progress.cursor;
+      mapped.skipped = progress.skipped;
+      throw mapped;
+    }
+  }
+
   /** Newest first. Each item has no `text` and empty `links`; use `getMessage` for those. */
   async listMessages(
     o: { slug?: string; to?: string; limit?: number } & CallOptions = {},
@@ -281,7 +429,7 @@ export class Mailmoth {
   }
 
   async getMessage(id: string, o: CallOptions = {}): Promise<Message> {
-    if (!/^[0-9a-f-]{8,64}$/i.test(id)) throw invalid("Not a message id.");
+    if (!isMessageId(id)) throw invalid("Not a message id.");
     try {
       return fromDetail(rowOf(await this.#get(`/api/messages/${id}`, o.signal)));
     } catch (err) {

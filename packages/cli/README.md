@@ -58,15 +58,20 @@ npx -y @mussitech/mailmoth@0 install antigravity
 
 ## CLI
 
-| Command                                                                  | What it does                                                                            |
-| ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
-| `mailmoth set-secret`                                                    | Store the API key (OS keychain, else a 0600 file).                                      |
-| `mailmoth install <claude\|codex\|antigravity>`                          | Register the stdio MCP bridge in that client.                                           |
-| `mailmoth address new [--slug s]`                                        | A fresh `slug+run-xxxx@mailmoth.dev`. Nothing is written.                               |
-| `mailmoth wait --address a [--timeout s] [--after seq] [--otp] [--json]` | Wait for the next mail. Exit 0 found, 2 timeout, 1 error. `--otp` prints only the code. |
-| `mailmoth messages list [--address a] [--limit n] [--json]`              | Newest first.                                                                           |
-| `mailmoth messages get <id> [--json]`                                    | One message with text, codes and links.                                                 |
-| `mailmoth mcp`                                                           | Stdio MCP bridge to `mailmoth.dev/mcp`.                                                 |
+| Command                                                                        | What it does                                                                                                               |
+| ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| `mailmoth set-secret`                                                          | Store the API key (OS keychain, else a 0600 file).                                                                         |
+| `mailmoth install <claude\|codex\|antigravity>`                                | Register the stdio MCP bridge in that client.                                                                              |
+| `mailmoth address new [--slug s]`                                              | A fresh `slug+run-xxxx@mailmoth.dev`. Nothing is written.                                                                  |
+| `mailmoth wait --address a [--timeout s] [--after seq] [--otp] [--json]`       | Wait for the next mail. Exit 0 found, 2 timeout, 1 error. `--otp` prints only the code.                                    |
+| `mailmoth expect -a a [filters] [--none] [--timeout s] [--after seq] [--json]` | Wait for a mail that matches; prints the code (or link). Exit 0 match, 2 no match, 1 error, 3 could not verify. See below. |
+| `mailmoth messages list [--address a] [--limit n] [--json]`                    | Newest first.                                                                                                              |
+| `mailmoth messages get <id> [--json]`                                          | One message with text, codes and links.                                                                                    |
+| `mailmoth mcp`                                                                 | Stdio MCP bridge to `mailmoth.dev/mcp`.                                                                                    |
+
+`expect` filters (all must hold; the server matches terms, no regex there): `--from <addr|text>`, `--from-domain d`, `--subject-all a,b`, `--subject-none x`, `--otp`, `--otp-length n`, `--link-kind verify|reset|magic`, `--link-host h`, `--clean`, `--body-all a,b`. `--none` passes when nothing matches by the timeout. `--subject-re` and `--body-re` run only on your machine, never sent to the server: a mail that misses is skipped by cursor and the wait goes on. A catastrophic regex of your own can hang your own process (inputs are capped at 1000 subject characters and 64 KB of body). A regex that cannot be judged (mail without text, text over the 64 KB cap, a message over 256 KB whose text may have been cut, read failed) is never a miss: a transient read is retried, then `expect` steps past the mail and says so on stderr; `--none` exits 3 and never passes on it.
+
+Exit codes: `0` a match (`expect`) or nothing matched, verified (`--none`); `2` no match by the timeout (`expect`, as `wait`) or a forbidden mail matched (`--none`); `1` usage error or error; `3` could not verify, in both modes: a mail was not examined (unreadable, skipped by the server, re-wait limit, out of time near the end). Every skipped mail is named on stderr (with its `seq`, to resume with `--after`) and listed under `skipped` in `--json`, which also always has `verdict` (`pass`: the expectation held, `fail`: it verifiably did not, `unverified`: a mail was not examined, `error`: the call failed; the one field the exit code comes from: 0, 2, 3, 1) and `cursor` (null when unknown). On an error the cursor is the last fully judged mail, so `--after <cursor>` re-examines the one that failed. In the SDK check `result.verdict`, not `reason === "timeout"`. `seen` is what the last server answer saw (at most 5). Every request carries `after`: without `--after` the account cursor is read first, so a retry after a dropped connection still finds the mail.
 
 The key is read from `MAILMOTH_API_KEY`, else the OS keychain, else the credentials file.
 
@@ -123,7 +128,13 @@ interface Message {
   cursor: string;      // pass as `after` to wait for newer mail
 }
 
-class MailmothError extends Error { status?: number; code?: string }
+// Wait for a verdict: structured filter (server) plus optional local regex. A miss is a result (ok: false), not a throw.
+mm.inbox(to).expect(filter?: { match?: ExpectMatch; any_of?: { match: ExpectMatch }[] },
+  o?: { timeoutMs?: number; after?: string; none?: boolean; subjectRegex?: RegExp; bodyRegex?: RegExp; signal?: AbortSignal }):
+  Promise<({ ok: true } | { ok: false; reason: "timeout" | "no_match" | "matched" | "limit" | "unreadable" }) &
+          { verdict: "pass" | "fail" | "unverified"; message?: Message; otp?: string; link?: ExpectLink; cursor?: string; seen: SeenMail[]; skipped: SeenMail[] }>;
+
+class MailmothError extends Error { status?: number; code?: string; cursor?: string; skipped?: SeenMail[] } // cursor/skipped: on a failed expect, to resume
 ```
 
 - `waitForMessage` without `after` only sees mail that arrives after the call; `after: "0"` also returns mail already there.

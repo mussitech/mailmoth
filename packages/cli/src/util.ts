@@ -39,6 +39,11 @@ export function safeText(s: string, oneLine = false): string {
       c < 0x20 ||
       (c >= 0x7f && c <= 0x9f) ||
       (c >= 0x202a && c <= 0x202e) ||
+      c === 0x200e ||
+      c === 0x200f ||
+      c === 0x061c ||
+      c === 0x2028 ||
+      c === 0x2029 ||
       (c >= 0x2066 && c <= 0x2069)
     ) {
       // dropped
@@ -69,4 +74,9 @@ export async function readCapped(
     chunks.push(value);
   }
   return new TextDecoder().decode(await new Blob(chunks).arrayBuffer());
+}
+
+/** A message id as the API issues it; checked before one is put in a URL path. */
+export function isMessageId(id: string): boolean {
+  return /^[0-9a-f-]{8,64}$/i.test(id);
 }

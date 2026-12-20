@@ -11,6 +11,14 @@ import {
   resolveOrigin,
   VERSION,
 } from "./config.ts";
+import {
+  type ExpectFilter,
+  type ExpectMatch,
+  type ExpectOutcome,
+  type ExpectProgress,
+  expectMessage,
+  type SeenMail,
+} from "./expect.ts";
 import { CLIENTS, type InstallDeps, install } from "./install.ts";
 import type { SecretStore } from "./secret-store.ts";
 import { int, isRow, type Row, safeText, str, strings, verdictOf } from "./util.ts";
@@ -40,6 +48,21 @@ const HELP = `mailmoth ${VERSION}: disposable inboxes for tests and AI agents
         waits for the next mail; --otp prints only the code. Without --after it sees mail
         that arrives from now on; with a fresh address use --after 0 to include mail that
         already arrived. Exit 0 found, 2 timeout, 1 error (a timeout prints the cursor).
+  mailmoth expect -a <address> [filters] [--none] [--timeout s] [--after seq] [--json]
+        waits for a mail that matches, prints its code (or link) on stdout. Filters (all must hold):
+          --from <addr|text>  --from-domain <d>  --subject-all <a,b>  --subject-none <x>
+          --otp  --otp-length <n>  --link-kind <verify|reset|magic>  --link-host <h>  --clean
+          --body-all <a,b>        terms are matched by the server (normalized "contains"), never regex
+          --subject-re <regex>  --body-re <regex>   regex runs HERE only, on your CPU, never sent to the
+        server; a catastrophic regex of yours can hang this process (inputs are capped: subject 1000
+        chars, body 64 KB). --none passes when nothing matches by the timeout.
+        A regex that cannot be judged (mail without text, text over the cap, a large message, read
+        failed) is never a miss: expect steps past it with a stderr note, --none stops with exit 3.
+        Exit 0: a match (expect) or nothing matched, verified (--none). 2: no match by the timeout
+        (expect, as wait), or a mail matched (--none). 1: usage error or error. 3: could not verify,
+        in both modes: a mail was not examined (unreadable, skipped by the server, re-wait limit,
+        out of time near the end); never read it as "nothing matched". A miss prints the cursor.
+        --json always has verdict (pass|fail|unverified|error), cursor (null if unknown) and skipped.
   mailmoth messages list [--address a] [--limit n] [--json]
   mailmoth messages get <id> [--json]
   mailmoth mcp                             stdio MCP bridge to ${MAIL_DOMAIN}/mcp using the stored key
@@ -221,6 +244,180 @@ async function waitCmd(io: Io, args: string[]): Promise<number> {
   return 0;
 }
 
+const EXPECT_OPTIONS = {
+  address: { type: "string", short: "a" },
+  from: { type: "string" },
+  "from-domain": { type: "string" },
+  "subject-all": { type: "string", multiple: true },
+  "subject-none": { type: "string", multiple: true },
+  otp: { type: "boolean" },
+  "otp-length": { type: "string" },
+  "link-kind": { type: "string" },
+  "link-host": { type: "string" },
+  clean: { type: "boolean" },
+  "body-all": { type: "string", multiple: true },
+  none: { type: "boolean" },
+  timeout: { type: "string" },
+  after: { type: "string" },
+  json: { type: "boolean" },
+  "subject-re": { type: "string" },
+  "body-re": { type: "string" },
+} as const;
+
+const MAX_REGEX_SOURCE = 500;
+
+/** "a,b" and repeated flags both give terms. */
+function terms(values: string[] | undefined, flag: string): string[] | undefined {
+  if (values === undefined) return undefined;
+  const out = values.flatMap((v) => v.split(",").map((t) => t.trim()));
+  if (out.length === 0 || out.some((t) => t === ""))
+    throw new UsageError(`--${flag} has an empty term.`);
+  return out;
+}
+
+function regexOf(source: string | undefined, flag: string): RegExp | undefined {
+  if (source === undefined) return undefined;
+  if (source.length > MAX_REGEX_SOURCE) {
+    throw new UsageError(`--${flag} is longer than ${MAX_REGEX_SOURCE} characters.`);
+  }
+  try {
+    return new RegExp(source, "i");
+  } catch {
+    throw new UsageError(`--${flag} is not a valid regular expression.`);
+  }
+}
+
+const parseExpect = (args: string[]) =>
+  parseArgs({ args, options: EXPECT_OPTIONS, strict: true }).values;
+type ExpectValues = ReturnType<typeof parseExpect>;
+
+/** The structured filter the server evaluates; undefined = any mail. Regexes are never part of it. */
+function filterOf(v: ExpectValues): ExpectFilter | undefined {
+  const match: ExpectMatch = {};
+  const from: NonNullable<ExpectMatch["from"]> = {};
+  if (v.from !== undefined) {
+    if (v.from.includes("@")) from.is = v.from;
+    else from.contains = v.from;
+  }
+  if (v["from-domain"] !== undefined) from.domain = v["from-domain"];
+  if (Object.keys(from).length > 0) match.from = from;
+  const all = terms(v["subject-all"], "subject-all");
+  const none = terms(v["subject-none"], "subject-none");
+  if (all !== undefined || none !== undefined) {
+    match.subject = {
+      ...(all === undefined ? {} : { all }),
+      ...(none === undefined ? {} : { none }),
+    };
+  }
+  const otp: NonNullable<ExpectMatch["otp"]> = {};
+  if (v.otp === true) otp.present = true;
+  if (v["otp-length"] !== undefined) otp.length = toInt(v["otp-length"], "otp-length", 1, 64, 6);
+  if (Object.keys(otp).length > 0) match.otp = otp;
+  const link: NonNullable<ExpectMatch["link"]> = {};
+  const kind = v["link-kind"];
+  if (kind !== undefined) {
+    if (kind !== "verify" && kind !== "reset" && kind !== "magic") {
+      throw new UsageError("--link-kind must be verify, reset or magic.");
+    }
+    link.kind = kind;
+  }
+  if (v["link-host"] !== undefined) link.host = v["link-host"];
+  if (v.clean === true) link.verdict = "clean";
+  if (Object.keys(link).length > 0) match.link = link;
+  const body = terms(v["body-all"], "body-all");
+  if (body !== undefined) match.body = { all: body };
+  return Object.keys(match).length === 0 ? undefined : { match };
+}
+
+/** The value a script wants: the code, else the link; `--link-*`/`--clean` without `--otp` prefers the link. */
+function pick(out: ExpectOutcome, v: ExpectValues): string | undefined {
+  const wantLink =
+    v.otp !== true &&
+    (v["link-kind"] !== undefined || v["link-host"] !== undefined || v.clean === true);
+  const first = wantLink ? out.link?.url : out.otp;
+  return first ?? (wantLink ? out.otp : out.link?.url);
+}
+
+// Like `wait`: 0 found, 2 timeout / no match, 1 error; 3 = a mail could not be examined.
+const EXIT = { match: 0, error: 1, miss: 2, unverified: 3 } as const;
+/** The exit code comes from the result's single `verdict` field, nothing else. */
+const EXIT_OF = {
+  pass: EXIT.match,
+  fail: EXIT.miss,
+  unverified: EXIT.unverified,
+  error: EXIT.error,
+} as const;
+
+/** Every skipped mail was never examined: name it with its seq so the caller can resume with --after. */
+function warnSkipped(io: Io, skipped: SeenMail[]): void {
+  for (const s of skipped) {
+    const subject = safeText(Array.from(s.subject).slice(0, 60).join(""), true);
+    io.err(
+      `mailmoth: mail NOT examined (skipped): seq=${safeText(s.seq, true)} id=${safeText(s.id, true)}${subject === "" ? "" : ` "${subject}"`} (resume with --after ${safeText(s.seq, true)})\n`,
+    );
+  }
+}
+
+async function expectCmd(io: Io, args: string[]): Promise<number> {
+  const progress: ExpectProgress = { skipped: [] };
+  try {
+    const v = parseExpect(args);
+    if (v.address === undefined) throw new UsageError("--address (-a) is required.");
+    const { slug, tag } = parseAddress(v.address);
+    if (v.after !== undefined && !/^\d+$/.test(v.after)) {
+      throw new UsageError("--after must be a seq (digits).");
+    }
+    const filter = filterOf(v);
+    const subject = regexOf(v["subject-re"], "subject-re");
+    const body = regexOf(v["body-re"], "body-re");
+    const timeoutMs = toInt(v.timeout, "timeout", 0, 600, 30) * 1000;
+    const { key, client } = await need(io);
+    const out = await expectMessage(
+      { client, now: io.now, sleep: io.sleep },
+      {
+        slug,
+        tag,
+        filter,
+        after: v.after,
+        timeoutMs,
+        none: v.none === true,
+        ...(subject === undefined ? {} : { subject }),
+        ...(body === undefined ? {} : { body }),
+        key,
+        progress,
+      },
+    );
+    warnSkipped(io, out.skipped);
+    if (v.json === true) io.out(`${JSON.stringify({ ...out, cursor: out.cursor ?? null })}\n`);
+    if (out.ok) {
+      const value = pick(out, v);
+      if (v.json !== true && value !== undefined) io.out(`${safeText(value, true)}\n`);
+      else if (v.json !== true && out.message !== undefined) io.out(`${line(out.message)}\n`);
+      return EXIT_OF[out.verdict];
+    }
+    const cursor = out.cursor === undefined ? "" : ` cursor=${out.cursor}`;
+    for (const e of out.seen) {
+      io.err(
+        `  seen ${safeText(e.from, true)} "${safeText(e.subject, true)}": ${safeText(e.failed, true)}\n`,
+      );
+    }
+    io.err(`${out.reason}${cursor}\n`);
+    return EXIT_OF[out.verdict];
+  } catch (e) {
+    const message = safeText(e instanceof Error ? e.message : "Unexpected error.", true);
+    io.err(`mailmoth: ${message}\n`);
+    // The last known cursor and every skipped mail survive the error (resume with --after).
+    warnSkipped(io, progress.skipped);
+    if (progress.cursor !== undefined) io.err(`cursor=${progress.cursor}\n`);
+    if (args.includes("--json")) {
+      io.out(
+        `${JSON.stringify({ ok: false, reason: "error", verdict: "error", error: message, cursor: progress.cursor ?? null, skipped: progress.skipped })}\n`,
+      );
+    }
+    return EXIT_OF.error;
+  }
+}
+
 async function messagesCmd(io: Io, args: string[]): Promise<number> {
   const [sub, ...rest] = args;
   const { key, client } = await need(io);
@@ -318,6 +515,8 @@ export async function run(argv: string[], io: Io): Promise<number> {
         throw new UsageError("Usage: mailmoth address new");
       case "wait":
         return await waitCmd(io, rest);
+      case "expect":
+        return await expectCmd(io, rest);
       case "messages":
         return await messagesCmd(io, rest);
       case "mcp":
