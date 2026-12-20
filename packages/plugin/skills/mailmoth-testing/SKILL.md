@@ -16,6 +16,15 @@ Setup (once, by the user): run `mailmoth set-secret` and paste the API key. The 
 5. Use the extracted OTP, link or token to finish the flow.
 6. Optionally `delete_message` when done. Mail is deleted automatically after 24 h.
 
+## Resend: get the NEW code
+
+A resend or retry leaves the old email in the inbox, so "the latest code" can be the old one. For every send, resend included:
+
+1. Take a cursor first: `wait_for_message` with `timeout: 0` (a check-only read that returns a `cursor`).
+2. Trigger (or re-trigger) the email.
+3. `wait_for_message` with `after` set to the cursor taken just before that send, then read the code from the result. `get_latest_otp` has no `after`: use it only on a fresh `+tag` address with no earlier mail.
+4. Use a fresh `+tag` per run, and a fresh cursor per send.
+
 ## Rules
 
 - Never reuse an address across runs: old codes (up to 24 h) look valid but are stale.
