@@ -5,6 +5,8 @@ description: Test signup, OTP, magic-link and password-reset flows with a dispos
 
 # Testing email flows with Mailmoth
 
+Mailmoth is for testing apps you own or are authorized to test, not for signing up on real services or accounts the user needs to keep: mail is deleted after 24 h.
+
 Setup (once, by the user): run `mailmoth set-secret` and paste the API key. The key is never put in plugin or project files.
 
 ## Pattern

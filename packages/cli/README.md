@@ -15,6 +15,7 @@
 
 Reserve `slug@mailmoth.dev` and every `slug+tag@mailmoth.dev` (any tag, unlimited) is yours too. Mail to an address that nobody owns is rejected at SMTP time. Use it to test signup, OTP and password-reset flows without a real mailbox.
 
+- Built for testing apps you own or are authorized to test, not for signing up on real services or accounts you need to keep.
 - Isolated: only your account sees your mail.
 - Messages are deleted 24 hours after they arrive.
 - Attachments are never stored (name and size only).
