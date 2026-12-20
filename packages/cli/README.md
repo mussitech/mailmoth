@@ -21,10 +21,6 @@ Reserve `slug@mailmoth.dev` and every `slug+tag@mailmoth.dev` (any tag, unlimite
 - Attachments are never stored (name and size only).
 - OTP codes and action links are extracted for you.
 
-<p align="center">
-  <img src="https://raw.githubusercontent.com/mussitech/mailmoth/main/assets/usecase.gif" alt="Animation: in Claude Code, a prompt asks to test the login flow. Claude creates a fresh Mailmoth address, Playwright submits the form, Mailmoth returns the extracted 6-digit code, and the login passes." width="800">
-</p>
-
 ## Quick start
 
 1. Create an account and an API key at [mailmoth.dev](https://mailmoth.dev).
