@@ -9,7 +9,7 @@ import {
   VERSION,
 } from "./config.ts";
 import { localeOf, type Translate, translator } from "./i18n.ts";
-import type { LoginMeta } from "./secret-store.ts";
+import { type LoginMeta, StoreError } from "./secret-store.ts";
 import { int, isRow, type Row, safeText, str } from "./util.ts";
 
 const BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
@@ -201,8 +201,20 @@ export async function login(io: Io): Promise<number> {
   }
 }
 
+/** Why the store failed, in the user's language (a store error has a code; anything else shows its text). */
+function storeReason(t: Translate, e: unknown): string {
+  if (e instanceof StoreError) return t(`store.err.${e.code}`);
+  return safeText(e instanceof Error ? e.message : "unknown error", true);
+}
+
+/** Keys the other store held: they are gone from this machine now, so say they still need revoking. */
+function extraNote(t: Translate, keys: string[]): string {
+  return keys.map((k) => `${t("login.t.extra", { p: `${k.slice(0, 12)}…` })}\n`).join("");
+}
+
 async function loginFlow(io: Io, t: Translate, origin: string): Promise<number> {
   const current = await io.store.getStored();
+  const extras = await io.store.extraKeys();
   let replaces: string | undefined;
   if (current !== undefined) {
     const meta = await io.store.login(current);
@@ -325,11 +337,12 @@ async function loginFlow(io: Io, t: Translate, origin: string): Promise<number> 
   try {
     where = await io.store.set(key, meta);
   } catch (e) {
-    const reason = safeText(e instanceof Error ? e.message : "unknown error", true);
+    const reason = storeReason(t, e);
     io.err(`\n✗ ${t("login.t.savefail", { n: name, r: reason })}\n`);
     return 1;
   }
   io.out(`\n✓ ${t("login.t.ok", { n: name })}\n`);
+  io.err(extraNote(t, extras));
   if (outcome.account !== undefined) {
     io.out(`${t("login.t.account", { a: outcome.account })}\n${t("login.t.account.warn")}\n`);
   }
@@ -351,6 +364,7 @@ export async function logout(io: Io): Promise<number> {
     io.out(`${t(explicitEnvKey(io.env) === undefined ? "login.o.none" : "login.o.envonly")}\n`);
     return 0;
   }
+  const extras = await io.store.extraKeys();
   const meta = await io.store.login(key);
   const prefix = `${key.slice(0, 12)}…`;
   let status: number;
@@ -395,10 +409,11 @@ export async function logout(io: Io): Promise<number> {
   try {
     await io.store.remove();
   } catch (e) {
-    const reason = safeText(e instanceof Error ? e.message : "unknown error", true);
+    const reason = storeReason(t, e);
     io.err(`${t("login.o.removefail", { p: prefix, r: reason })}\n`);
     return 1;
   }
+  io.err(extraNote(t, extras));
   if (status === 401) io.out(`${t("login.o.gone", { p: prefix })}\n`);
   else if (meta === undefined) io.out(`${t("login.o.done.anon", { p: prefix })}\n`);
   else io.out(`${t("login.o.done", { n: safeText(meta.name, true), p: prefix })}\n`);

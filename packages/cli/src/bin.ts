@@ -6,7 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { run } from "./cli.ts";
 import { openUrl } from "./open-url.ts";
 import { readSecretFromPipe, readSecretHidden } from "./prompt.ts";
-import { createStore, runProgram } from "./secret-store.ts";
+import { createStore, realUserHome, runProgram } from "./secret-store.ts";
 
 const env = process.env;
 const home = homedir();
@@ -21,7 +21,13 @@ const code = await run(process.argv.slice(2), {
   out: (t) => process.stdout.write(t),
   err: (t) => process.stderr.write(t),
   fetch,
-  store: createStore({ env, home, platform: process.platform, run: runProgram }),
+  store: createStore({
+    env,
+    home,
+    platform: process.platform,
+    run: runProgram,
+    userHome: realUserHome(),
+  }),
   readSecret: () =>
     process.stdin.isTTY
       ? readSecretHidden(process.stdin, process.stderr)

@@ -21,7 +21,7 @@ import {
   type SeenMail,
   type TermRules,
 } from "./expect.ts";
-import { createStore, runProgram } from "./secret-store.ts";
+import { createStore, realUserHome, runProgram } from "./secret-store.ts";
 import {
   int,
   isMessageId,
@@ -501,6 +501,7 @@ export class Mailmoth {
           home: homedir(),
           platform: process.platform,
           run: runProgram,
+          userHome: realUserHome(),
         }).get();
       } catch (err) {
         throw new MailmothError("Could not read the stored API key.", {

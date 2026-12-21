@@ -1,6 +1,9 @@
 import { spawn } from "node:child_process";
-import { chmod, mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { randomBytes } from "node:crypto";
+import { realpathSync } from "node:fs";
+import { chmod, lstat, mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { userInfo } from "node:os";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { KEY_ENV, KEY_PATTERN, keyHash } from "./config.ts";
 import { isRow, str } from "./util.ts";
 
@@ -29,6 +32,59 @@ export interface StoreDeps {
   home: string;
   platform: NodeJS.Platform;
   run: Runner;
+  /**
+   * The OS user's real home (not `$HOME`), from `realUserHome()`. Required, so no caller can forget it:
+   * the OS keychain is used only when `home` is that home. A temp HOME (tests, CI, containers) stays on
+   * the file store, because the keychain is per user and would otherwise leak across those sandboxes.
+   */
+  userHome: string;
+}
+
+/** The OS user's home from the passwd entry, "" when unknown (which then counts as not the user's own). */
+export function realUserHome(): string {
+  try {
+    return userInfo().homedir;
+  } catch {
+    return "";
+  }
+}
+
+/** A failure with a stable code, so `login` can show it in the user's language. */
+export type StoreErrorCode = "stale" | "owner" | "symlink" | "unsafe_dir" | "bad_env" | "keychain";
+export class StoreError extends Error {
+  readonly code: StoreErrorCode;
+  constructor(code: StoreErrorCode, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+/** `MAILMOTH_SECRET_STORE`: `file` or `keychain` (case-insensitive); unset decides by HOME. */
+export const SECRET_STORE_ENV = "MAILMOTH_SECRET_STORE";
+
+function sameDir(a: string, b: string): boolean {
+  if (a === "" || b === "") return false;
+  const real = (p: string) => {
+    try {
+      return realpathSync(p);
+    } catch {
+      return resolve(p);
+    }
+  };
+  return real(a) === real(b);
+}
+
+/** Unset: the keychain only for the OS user's own HOME. XDG_CONFIG_HOME plays no part in the choice. */
+function keychainAllowed(d: StoreDeps): boolean {
+  const raw = d.env[SECRET_STORE_ENV];
+  if (raw === undefined || raw === "") return sameDir(d.home, d.userHome);
+  const v = raw.toLowerCase();
+  if (v === "file") return false;
+  if (v === "keychain") return true;
+  throw new StoreError(
+    "bad_env",
+    `${SECRET_STORE_ENV} must be "file" or "keychain", not "${raw}".`,
+  );
 }
 
 /** What `mailmoth login` knows about the key it stored. Never the key itself. */
@@ -51,7 +107,9 @@ export interface SecretStore {
    * `login` records that the key came from `mailmoth login`; without it any older record is dropped.
    */
   set(key: string, login?: LoginMeta): Promise<string>;
-  /** Deletes the stored key and its login record (never the environment). */
+  /** Other keys kept on this machine besides the one `getStored` returns (file next to keychain). */
+  extraKeys(): Promise<string[]>;
+  /** Deletes every stored key and the login record (never the environment). */
   remove(): Promise<void>;
 }
 
@@ -59,11 +117,16 @@ const SERVICE = "mailmoth";
 const LOGIN_FILE = "login.json";
 const ACCOUNT = "api-key";
 
+/** An empty or relative value counts as unset (XDG spec): never a path relative to the cwd. */
+function absoluteOr(value: string | undefined, fallback: string): string {
+  return value !== undefined && isAbsolute(value) ? value : fallback;
+}
+
 export function credentialsPath(env: StoreDeps["env"], home: string, platform: NodeJS.Platform) {
   const base =
     platform === "win32"
-      ? (env.APPDATA ?? join(home, "AppData", "Roaming"))
-      : (env.XDG_CONFIG_HOME ?? join(home, ".config"));
+      ? absoluteOr(env.APPDATA, join(home, "AppData", "Roaming"))
+      : absoluteOr(env.XDG_CONFIG_HOME, join(home, ".config"));
   return join(base, "mailmoth", "credentials");
 }
 
@@ -73,6 +136,7 @@ function hex(s: string): string {
 
 /** macOS Keychain through `security -i` (commands on stdin) and Linux Secret Service through `secret-tool`. */
 function keychain(d: StoreDeps) {
+  if (!keychainAllowed(d)) return undefined;
   if (d.platform === "darwin") {
     return {
       name: "macOS Keychain",
@@ -115,9 +179,62 @@ function keychain(d: StoreDeps) {
   return undefined;
 }
 
-async function writeSecretFile(path: string, text: string): Promise<void> {
+const ownUid = () => (typeof process.getuid === "function" ? process.getuid() : undefined);
+
+/** The config dir must be ours: a real directory, owned by this uid, not writable by others. */
+async function checkDir(dir: string, platform: NodeJS.Platform): Promise<void> {
+  if (platform === "win32") return;
+  let st: Awaited<ReturnType<typeof lstat>>;
+  try {
+    st = await lstat(dir);
+  } catch {
+    return; // not there yet: mkdir creates it with 0700
+  }
+  if (st.isSymbolicLink() || !st.isDirectory()) {
+    throw new StoreError("symlink", `${dir} is not a plain directory.`);
+  }
+  if (st.uid !== ownUid()) throw new StoreError("owner", `${dir} belongs to another user.`);
+  // Others' write bit is never fine. Group write is (umask 002 with user-private groups is the Debian
+  // and Ubuntu default) only when the group is this process's own primary group.
+  const foreignGroupWrite = (st.mode & 0o020) !== 0 && st.gid !== process.getgid?.();
+  if ((st.mode & 0o002) !== 0 || foreignGroupWrite) {
+    throw new StoreError(
+      "unsafe_dir",
+      `${dir} is writable by other users. Run: chmod 700 "${dir}"`,
+    );
+  }
+}
+
+async function checkFile(path: string, platform: NodeJS.Platform): Promise<void> {
+  if (platform === "win32") return;
+  let st: Awaited<ReturnType<typeof lstat>>;
+  try {
+    st = await lstat(path);
+  } catch {
+    return;
+  }
+  if (st.isSymbolicLink() || !st.isFile()) {
+    throw new StoreError("symlink", `${path} is not a regular file.`);
+  }
+  if (st.uid !== ownUid()) throw new StoreError("owner", `${path} belongs to another user.`);
+}
+
+async function writeSecretFile(path: string, text: string, d: StoreDeps): Promise<void> {
+  if (d.platform !== "win32") {
+    // sudo: never create root-owned files inside the user's home.
+    const homeOwner = await stat(d.home).then(
+      (s) => s.uid,
+      () => undefined,
+    );
+    if (homeOwner !== undefined && homeOwner !== ownUid()) {
+      throw new StoreError("owner", `${d.home} belongs to another user (sudo?).`);
+    }
+  }
+  await checkDir(dirname(path), d.platform);
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  const tmp = `${path}.${process.pid}.tmp`;
+  await checkDir(dirname(path), d.platform);
+  await checkFile(path, d.platform);
+  const tmp = `${path}.${randomBytes(8).toString("hex")}.tmp`;
   try {
     await writeFile(tmp, `${text}\n`, { mode: 0o600, flag: "wx" });
     await chmod(tmp, 0o600); // the umask can only remove bits, but never rely on it
@@ -129,6 +246,8 @@ async function writeSecretFile(path: string, text: string): Promise<void> {
 }
 
 async function readSecretFile(path: string, platform: NodeJS.Platform) {
+  await checkDir(dirname(path), platform);
+  await checkFile(path, platform);
   let mode: number;
   try {
     mode = (await stat(path)).mode;
@@ -144,15 +263,26 @@ async function readSecretFile(path: string, platform: NodeJS.Platform) {
 export function createStore(d: StoreDeps): SecretStore {
   const file = credentialsPath(d.env, d.home, d.platform);
   const loginFile = join(dirname(file), LOGIN_FILE);
-  const kc = keychain(d);
+  // Resolved per call: a bad MAILMOTH_SECRET_STORE fails the command that needs the store, with a clear
+  // message, and never the ones that only use MAILMOTH_API_KEY.
+  const kcOf = () => keychain(d);
+
+  const readBoth = async () => {
+    const kc = kcOf();
+    const fromKc = kc === undefined ? undefined : await kc.get();
+    return {
+      fromKc: fromKc !== undefined && KEY_PATTERN.test(fromKc) ? fromKc : undefined,
+      fromFile: await readSecretFile(file, d.platform),
+    };
+  };
 
   const getStored = async (): Promise<string | undefined> => {
-    const fromKc = kc === undefined ? undefined : await kc.get();
-    if (fromKc !== undefined && KEY_PATTERN.test(fromKc)) return fromKc;
-    return readSecretFile(file, d.platform);
+    const { fromKc, fromFile } = await readBoth();
+    return fromKc ?? fromFile;
   };
 
   const store = async (key: string): Promise<string> => {
+    const kc = kcOf();
     if (kc !== undefined) {
       const r = await kc.set(key);
       if (r.code === 0 && (await kc.get()) === key) {
@@ -160,12 +290,13 @@ export function createStore(d: StoreDeps): SecretStore {
         return kc.name;
       }
     }
-    await writeSecretFile(file, key);
-    // A keychain entry that could not be overwritten would still win on every read: drop it, then
-    // prove that reads now return the new key, or fail loudly (never "saved" while the old key is used).
-    if (kc !== undefined) await kc.del();
+    await writeSecretFile(file, key, d);
+    // A keychain entry that could not be overwritten would still win on every read. Never delete it
+    // here (a failed keychain may be the wrong one, and the entry is the user's): prove that reads
+    // return the new key, or drop the file again and fail (never "saved" while the old key is used).
     if ((await getStored()) !== key) {
-      throw new Error("the new key is not what reads return; remove the old keychain entry");
+      await unlink(file).catch(() => {});
+      throw new StoreError("stale", "an older key in the OS keychain still wins.");
     }
     return file;
   };
@@ -177,6 +308,16 @@ export function createStore(d: StoreDeps): SecretStore {
       return getStored();
     },
     getStored,
+    async extraKeys() {
+      try {
+        const { fromKc, fromFile } = await readBoth();
+        return fromKc !== undefined && fromFile !== undefined && fromFile !== fromKc
+          ? [fromFile]
+          : [];
+      } catch {
+        return [];
+      }
+    },
     async login(key) {
       let parsed: unknown;
       try {
@@ -198,14 +339,21 @@ export function createStore(d: StoreDeps): SecretStore {
       // shortcut: the record is only a label for `whoami` and logout; if it cannot be written the
       // key still works and shows as a manual one. Never a reason to fail a stored login.
       if (login !== undefined) {
-        await writeSecretFile(loginFile, JSON.stringify({ hash: keyHash(key), ...login })).catch(
+        await writeSecretFile(loginFile, JSON.stringify({ hash: keyHash(key), ...login }), d).catch(
           () => {},
         );
       }
       return where;
     },
     async remove() {
-      if (kc !== undefined) await kc.del();
+      const kc = kcOf();
+      if (kc !== undefined) {
+        const r = await kc.del();
+        // "not found" is fine (the goal is no entry); any other failure must not read as success.
+        if (r.code !== 0 && (await kc.get()) !== undefined) {
+          throw new StoreError("keychain", "the OS keychain entry could not be removed.");
+        }
+      }
       await unlink(file).catch(() => {});
       await unlink(loginFile).catch(() => {});
       if ((await getStored().catch(() => "unreadable")) !== undefined) {

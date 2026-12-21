@@ -37,6 +37,8 @@ Or without a global install: `npx -y @mussitech/mailmoth@0 login` (prefix any co
 
 No person at the machine (CI, a server, a container)? Create a manual key in Settings and set `MAILMOTH_API_KEY` instead. `set-secret` stores a key you made by hand.
 
+Testing and CI: the OS keychain is used only when `HOME` is the OS user's own home. A temp `HOME` (tests, CI, containers) keeps its key in a 0600 file under its own config dir and never touches the keychain, so it has its own separate key, not the one on the real home. A custom `XDG_CONFIG_HOME` with the real `HOME` still uses the keychain. Set `MAILMOTH_SECRET_STORE=file` or `MAILMOTH_SECRET_STORE=keychain` (any case) to choose explicitly; any other value is an error.
+
 3. Wait for the mail your test triggers:
 
 ```sh

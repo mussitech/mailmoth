@@ -52,6 +52,14 @@ const en = {
     "This machine is already connected as “{n}” ({p}). Connect again and replace it? [y/N] ",
   "login.t.again.key": "This machine already has the key {p} stored. Replace it? [y/N] ",
   "login.t.kept": "Nothing changed.",
+  "login.t.extra":
+    "Another key ({p}) was also kept on this machine. It was removed here: revoke it in Settings > Devices and keys.",
+  "store.err.stale": "the OS keychain refused the new key and still holds an older one",
+  "store.err.owner": "the config folder belongs to another user (run as yourself, not with sudo)",
+  "store.err.symlink": "the credentials path is a link, not a plain file or folder",
+  "store.err.unsafe_dir": "the config folder is writable by other users",
+  "store.err.bad_env": 'MAILMOTH_SECRET_STORE must be "file" or "keychain"',
+  "store.err.keychain": "the OS keychain entry could not be removed",
   "login.t.savefail":
     "Approved as “{n}”, but the key could not be saved on this machine ({r}). Revoke “{n}” in Settings > Devices and keys, then run mailmoth login again.",
   "login.t.nokey":
@@ -137,6 +145,14 @@ const ptBR: Record<Key, string> = {
     "Esta máquina já está conectada como “{n}” ({p}). Conectar de novo e substituir? [s/N] ",
   "login.t.again.key": "Esta máquina já tem a chave {p} guardada. Substituir? [s/N] ",
   "login.t.kept": "Nada mudou.",
+  "login.t.extra":
+    "Outra chave ({p}) também estava guardada nesta máquina. Ela foi removida aqui: revogue-a em Configurações > Dispositivos e chaves.",
+  "store.err.stale": "o chaveiro do sistema recusou a nova chave e ainda guarda uma antiga",
+  "store.err.owner": "a pasta de configuração pertence a outro usuário (rode como você, sem sudo)",
+  "store.err.symlink": "o caminho das credenciais é um link, não um arquivo ou pasta comum",
+  "store.err.unsafe_dir": "a pasta de configuração permite escrita a outros usuários",
+  "store.err.bad_env": 'MAILMOTH_SECRET_STORE deve ser "file" ou "keychain"',
+  "store.err.keychain": "não foi possível remover a entrada do chaveiro do sistema",
   "login.t.savefail":
     "Aprovado como “{n}”, mas a chave não pôde ser guardada nesta máquina ({r}). Revogue “{n}” em Configurações > Dispositivos e chaves e rode mailmoth login de novo.",
   "login.t.nokey":
