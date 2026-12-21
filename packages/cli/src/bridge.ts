@@ -1,5 +1,5 @@
 import { MCP_PROTOCOL } from "./config.ts";
-import { isRow, type Row, readCapped } from "./util.ts";
+import { connectionCode, isRow, type Row, readCapped } from "./util.ts";
 
 /** Same cap as the server's own request limit (8 KB): a longer line can never be a valid call. */
 export const MAX_REQUEST_BYTES = 8 * 1024;
@@ -85,9 +85,9 @@ export async function forward(line: string, d: BridgeDeps): Promise<void> {
       return fail(-32000, `Unexpected Mailmoth answer (HTTP ${res.status}).`);
     }
     d.write(JSON.stringify(reply));
-  } catch {
-    // Nothing of the error (it could name the URL or headers) is passed on.
-    fail(-32000, "Could not reach Mailmoth.");
+  } catch (error) {
+    // Only the short connection code is passed on (the message could name the URL or headers).
+    fail(-32000, `Could not reach Mailmoth (${connectionCode(error)}).`);
   }
 }
 

@@ -15,6 +15,8 @@ import { int, isRow, type Row, safeText, str } from "./util.ts";
 const BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 const REQUEST_TIMEOUT_MS = 15_000;
 const EXIT_CANCELLED = 130;
+/** Tries of the start call on a network error or a 5xx (a repeated start is harmless: an unanswered one expires). */
+const START_ATTEMPTS = 3;
 
 /** `mm_live_` + 43 base62 characters from the CSPRNG; rejection sampling keeps every character equally likely. */
 export function generateKey(): string {
@@ -31,7 +33,7 @@ export function generateKey(): string {
 export function deviceName(hostname: string): string {
   const name = hostname
     .toLowerCase()
-    .replace(/[^a-z0-9-]/g, "-")
+    .replace(/[^a-z0-9-]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 24)
     .replace(/-+$/g, "");
@@ -60,15 +62,18 @@ interface Started {
   interval: number;
 }
 
-function parseStarted(json: unknown, origin: string): Started | undefined {
-  if (!isRow(json)) return undefined;
+/** The parsed answer, or the name of the field that was not what the contract says (for the diagnostic line). */
+export function parseStarted(json: unknown, origin: string): Started | string {
+  if (!isRow(json)) return "body";
   const deviceCode = str(json, "device_code");
   const userCode = str(json, "user_code");
   const page = trustedUrl(json.verification_uri, origin);
   const pageWithCode = trustedUrl(json.verification_uri_complete, origin);
-  if (deviceCode === undefined || !/^[0-9A-Za-z]{20,128}$/.test(deviceCode)) return undefined;
-  if (userCode === undefined || !/^[2-9A-Z]{4}-[2-9A-Z]{4}$/.test(userCode)) return undefined;
-  if (page === undefined || pageWithCode === undefined) return undefined;
+  // The server's own secrets are base64url (A-Z a-z 0-9 - _), 43 characters; accept the family, not one length.
+  if (deviceCode === undefined || !/^[0-9A-Za-z_-]{20,128}$/.test(deviceCode)) return "device_code";
+  if (userCode === undefined || !/^[2-9A-Z]{4}-[2-9A-Z]{4}$/.test(userCode)) return "user_code";
+  if (page === undefined) return "verification_uri";
+  if (pageWithCode === undefined) return "verification_uri_complete";
   const expiresIn = int(json, "expires_in");
   const interval = int(json, "interval");
   return {
@@ -89,7 +94,8 @@ const bound = (io: Io, ms = REQUEST_TIMEOUT_MS) =>
 
 type Outcome =
   | { kind: "approved"; name: string; keyId: string; account: string | undefined }
-  | { kind: "refused" | "expired" | "cancelled" | "unknown" | "bad" };
+  | { kind: "refused" | "expired" | "cancelled" | "unknown" }
+  | { kind: "bad"; detail: string };
 
 /**
  * One poll in flight at a time, never faster than the server's interval; slow_down only slows down.
@@ -136,7 +142,7 @@ async function pollForApproval(io: Io, origin: string, s: Started): Promise<Outc
       if (isRow(body) && body.status === "approved" && name !== undefined && keyId !== undefined) {
         return { kind: "approved", name, keyId, account: accountOf(body) };
       }
-      return { kind: "bad" };
+      return { kind: "bad", detail: "HTTP 200, answer" };
     }
     if (reply.status === 403 && code === "access_denied") return { kind: "refused" };
     if (reply.status === 410) return { kind: "expired" };
@@ -150,7 +156,7 @@ async function pollForApproval(io: Io, origin: string, s: Started): Promise<Outc
       // rate_limited, a block page (a 403 that is not access_denied), or a server in trouble: wait and try again.
       waitS = Math.max(interval, retryAfterSeconds(reply.headers));
     } else {
-      return { kind: "bad" };
+      return { kind: "bad", detail: `HTTP ${reply.status}` };
     }
     if (last) return { kind: reply.status === 202 ? "expired" : "unknown" };
   }
@@ -212,37 +218,63 @@ async function loginFlow(io: Io, t: Translate, origin: string): Promise<number> 
     if (KEY_PATTERN.test(current)) replaces = keyHash(current);
   }
 
-  const key = generateKey();
   const suggested = deviceName(io.hostname());
   const client = createClient({ origin, fetch: io.fetch });
+  let key = "";
   let started: Started | undefined;
-  try {
-    const reply = await client.request(
-      "POST",
-      "/auth/device/start",
-      {
-        key_hash: keyHash(key),
-        key_prefix: key.slice(0, 12),
-        name: suggested,
-        client_version: VERSION,
-        platform: io.platform,
-        locale: localeOf(io.env),
-        ...(replaces === undefined ? {} : { replaces_key_hash: replaces }),
-      },
-      bound(io),
-    );
-    if (reply.status === 429 || reply.status === 503) {
-      io.err(`${t("login.t.limit", { s: String(retryAfterSeconds(reply.headers)) })}\n`);
+  let failure = "";
+  for (let attempt = 1; started === undefined; attempt++) {
+    // A new request each time, with a new key: a start that was lost on the way expires alone.
+    key = generateKey();
+    let retry = false;
+    try {
+      const reply = await client.request(
+        "POST",
+        "/auth/device/start",
+        {
+          key_hash: keyHash(key),
+          key_prefix: key.slice(0, 12),
+          name: suggested,
+          client_version: VERSION,
+          platform: io.platform,
+          locale: localeOf(io.env),
+          ...(replaces === undefined ? {} : { replaces_key_hash: replaces }),
+        },
+        bound(io),
+      );
+      if (reply.status === 429 || reply.status === 503) {
+        io.err(`${t("login.t.limit", { s: String(retryAfterSeconds(reply.headers)) })}\n`);
+        return 1;
+      }
+      if (reply.status >= 500) {
+        retry = true;
+        failure = `HTTP ${reply.status}`;
+      } else {
+        const parsed = reply.status === 201 ? parseStarted(reply.json, origin) : undefined;
+        if (typeof parsed === "object") started = parsed;
+        else failure = `HTTP ${reply.status}${parsed === undefined ? "" : `, ${parsed}`}`;
+        if (started === undefined) break;
+      }
+    } catch (e) {
+      if (io.signal.aborted) throw e;
+      if (e instanceof ApiError) {
+        failure = `HTTP ${e.status}`;
+        break;
+      }
+      retry = true;
+      failure = "offline";
+    }
+    if (started !== undefined) break;
+    if (!retry || attempt >= START_ATTEMPTS) {
+      io.err(
+        `${failure === "offline" ? t("login.t.offline") : t("login.t.bad", { d: failure })}\n`,
+      );
       return 1;
     }
-    started = reply.status === 201 ? parseStarted(reply.json, origin) : undefined;
-  } catch (e) {
-    if (io.signal.aborted) throw e;
-    io.err(`${e instanceof ApiError ? t("login.t.bad") : t("login.t.offline")}\n`);
-    return 1;
+    await io.sleep(500 * attempt, io.signal);
   }
   if (started === undefined) {
-    io.err(`${t("login.t.bad")}\n`);
+    io.err(`${t("login.t.bad", { d: failure })}\n`);
     return 1;
   }
 
@@ -279,7 +311,7 @@ async function loginFlow(io: Io, t: Translate, origin: string): Promise<number> 
       io.err(`\n✗ ${t("login.t.offline")}\n${t("login.t.maybe")}\n${t("login.t.retry")}\n`);
       return 1;
     case "bad":
-      io.err(`\n✗ ${t("login.t.bad")}\n${t("login.t.retry")}\n`);
+      io.err(`\n✗ ${t("login.t.bad", { d: outcome.detail })}\n${t("login.t.retry")}\n`);
       return 1;
     case "approved":
       break;

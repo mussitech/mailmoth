@@ -44,7 +44,7 @@ const en = {
     "Could not reach Mailmoth. Check your connection. Nothing was saved on this machine.",
   "login.t.limit":
     "Mailmoth cannot start a login right now (too many attempts, or busy). Try again in {s} seconds.",
-  "login.t.bad": "Unexpected answer from the server. Nothing was saved on this machine.",
+  "login.t.bad": "Unexpected answer from the server ({d}). Nothing was saved on this machine.",
   "login.t.nontty": "mailmoth login needs a terminal and a person to approve it in the browser.",
   "login.t.origin":
     "mailmoth login only works with https://mailmoth.dev. For another MAILMOTH_URL set MAILMOTH_API_KEY.",
@@ -126,7 +126,7 @@ const ptBR: Record<Key, string> = {
   "login.t.offline": "Não foi possível falar com o Mailmoth. Confira a conexão. Nada foi guardado.",
   "login.t.limit":
     "O Mailmoth não pode iniciar um login agora (tentativas demais, ou ocupado). Tente de novo em {s} segundos.",
-  "login.t.bad": "Resposta inesperada do servidor. Nada foi guardado nesta máquina.",
+  "login.t.bad": "Resposta inesperada do servidor ({d}). Nada foi guardado nesta máquina.",
   "login.t.nontty":
     "mailmoth login precisa de um terminal e de uma pessoa para aprovar no navegador.",
   "login.t.origin":

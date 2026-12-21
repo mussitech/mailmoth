@@ -1,5 +1,21 @@
 export type Row = Record<string, unknown>;
 
+/**
+ * The short code of a failed connection (ECONNRESET, UND_ERR_SOCKET, timeout...) from an error and its causes.
+ * Only the code, never the message: that can name the URL or a header.
+ */
+export function connectionCode(error: unknown): string {
+  let cur: unknown = error;
+  for (let depth = 0; depth < 4 && typeof cur === "object" && cur !== null; depth++) {
+    if ("code" in cur && typeof cur.code === "string" && /^[A-Z][A-Z0-9_]{1,39}$/.test(cur.code)) {
+      return cur.code;
+    }
+    if ("name" in cur && cur.name === "TimeoutError") return "timeout";
+    cur = "cause" in cur ? cur.cause : undefined;
+  }
+  return "unknown";
+}
+
 export function isRow(v: unknown): v is Row {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }

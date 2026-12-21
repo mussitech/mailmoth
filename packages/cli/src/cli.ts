@@ -134,7 +134,7 @@ async function need(
   const origin = resolveOrigin(io.env);
   const key = await keyFor(io, origin);
   if (!args.includes("--json")) await noteOverride(io);
-  return { key, origin, client: createClient({ origin, key, fetch: io.fetch }) };
+  return { key, origin, client: createClient({ origin, key, fetch: io.fetch, sleep: io.sleep }) };
 }
 
 async function setSecret(io: Io, args: string[]): Promise<number> {
@@ -180,12 +180,14 @@ async function installCmd(io: Io, args: string[]): Promise<number> {
 }
 
 async function mcpCall(client: ApiClient, key: string, tool: string, args: Row): Promise<Row> {
-  const reply = await client.request("POST", "/mcp", {
-    jsonrpc: "2.0",
-    id: 1,
-    method: "tools/call",
-    params: { name: tool, arguments: args },
-  });
+  // new_address writes nothing (the address is only a name), so a lost connection may be retried.
+  const reply = await client.request(
+    "POST",
+    "/mcp",
+    { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: tool, arguments: args } },
+    undefined,
+    { retries: tool === "new_address" ? 2 : 0 },
+  );
   if (reply.status !== 200) throw failure(reply, key);
   const result = isRow(reply.json) && isRow(reply.json.result) ? reply.json.result : undefined;
   const first =
@@ -470,7 +472,9 @@ async function messagesCmd(io: Io, args: string[]): Promise<number> {
       q.set("slug", slug);
       if (tag !== undefined) q.set("tag", tag);
     }
-    const r = await client.request("GET", `/api/messages?${q.toString()}`);
+    const r = await client.request("GET", `/api/messages?${q.toString()}`, undefined, undefined, {
+      retries: 2,
+    });
     if (r.status !== 200 || !isRow(r.json) || !Array.isArray(r.json.items)) throw failure(r, key);
     const items = r.json.items.filter(isRow);
     io.out(
@@ -491,7 +495,9 @@ async function messagesCmd(io: Io, args: string[]): Promise<number> {
     if (id === undefined || positionals.length !== 1 || !/^[0-9a-f-]{8,64}$/i.test(id)) {
       throw new UsageError("Usage: mailmoth messages get <id>");
     }
-    const r = await client.request("GET", `/api/messages/${id}`);
+    const r = await client.request("GET", `/api/messages/${id}`, undefined, undefined, {
+      retries: 2,
+    });
     if (r.status !== 200 || !isRow(r.json)) throw failure(r, key);
     if (values.json === true) {
       io.out(`${JSON.stringify(r.json)}\n`);
