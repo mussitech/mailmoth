@@ -114,12 +114,6 @@ const UNREADABLE_PAUSE_MS = 5000;
  */
 export const REGEX_SUBJECT_CHARS = 1000;
 export const REGEX_BODY_CHARS = 64 * 1024;
-/**
- * The API cuts the HTML it converts to text at 256 KB and does not say whether it did. A message bigger than this
- * may have had its text cut that way, so a body regex that misses on it is unknown, not a miss.
- * shortcut: needs a `textTruncated` field on GET /api/messages/:id to be exact.
- */
-const BODY_SIZE_DOUBT = 256 * 1024;
 
 /** The regex without `g`/`y`, so `test` carries no state between mails. */
 export function stateless(re: RegExp): RegExp {
@@ -240,13 +234,13 @@ async function expectLoop(d: WaitDeps, o: ExpectRequest): Promise<Raw> {
   };
   let stuck: { seq: string; attempts: number } | undefined;
 
-  /** The mail's text as the API serves it (the text part, else the HTML as text); null = nothing to read. */
+  /** The text the server's own body rules judge (`?view=filter`: same reader, caps and cut as expect); null = nothing to read. */
   const evalBody = async (re: RegExp, message: Row): Promise<Local> => {
     const id = str(message, "id");
     if (id === undefined || !isMessageId(id)) throw bad();
     let reply: ApiReply | "deadline";
     try {
-      reply = await getWithRetry(d, `/api/messages/${id}`, {
+      reply = await getWithRetry(d, `/api/messages/${id}?view=filter`, {
         key: o.key,
         deadline: hard,
         maxRateLimited: 2,
@@ -271,22 +265,16 @@ async function expectLoop(d: WaitDeps, o: ExpectRequest): Promise<Raw> {
     if (text === undefined || text.trim() === "") {
       return { v: "unknown", transient: false, why: "body-re: the message has no text" };
     }
-    if (re.test(text.slice(0, REGEX_BODY_CHARS))) return MATCH;
-    if (text.length > REGEX_BODY_CHARS) {
+    // Only the server's own flag says the text is whole. On a cut text neither a hit nor a miss is certain: an
+    // anchor, a lookahead or `$` can flip on the full text.
+    if (reply.json.truncated !== false || text.length > REGEX_BODY_CHARS) {
       return {
         v: "unknown",
         transient: false,
-        why: "body-re: the text is longer than the regex input cap",
+        why: "body-re: the text may have been cut by the server's cap",
       };
     }
-    const size = int(reply.json, "size");
-    return size === undefined || size > BODY_SIZE_DOUBT
-      ? {
-          v: "unknown",
-          transient: false,
-          why: "body-re: a large message may have had its text cut",
-        }
-      : MISS;
+    return re.test(text) ? MATCH : MISS;
   };
 
   /** Does the local rule accept this mail? No local rule: match. A certain miss wins over unknown. */
