@@ -34,12 +34,7 @@ jobs:
       - name: Tag, package.json and server.json must agree (before anything is published)
         uses: ./.github/actions/check-release
       - name: Build
-        working-directory: packages/cli
-        # shortcut: no lockfile in the thin mirror; exact-pinned build tools, versions mirror mailmoth-core. Move to a lockfile if the toolchain grows.
-        run: |
-          npm install --no-save --ignore-scripts --no-audit --no-fund typescript@7.1.2 @types/node@24.19.5
-          npx tsc -p tsconfig.build.json
-          cp ../../README.md ../../LICENSE .
+        uses: ./.github/actions/build-cli
       - name: Publish
         working-directory: packages/cli
         run: npm publish --access public
