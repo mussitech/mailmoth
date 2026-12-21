@@ -27,15 +27,20 @@ Reserve `slug@mailmoth.dev` and every `slug+tag@mailmoth.dev` (any tag, unlimite
 2. Connect this machine. The CLI opens your browser, shows a code, and you approve only if the code on the page is the same. The key is made on your machine and stored in your OS keychain (else a 0600 file); the server only keeps its hash:
 
 ```sh
-npx -y @mussitech/mailmoth@0 login
+npm install -g @mussitech/mailmoth@0
+mailmoth login
 ```
 
-No person at the machine (CI, a server, a container)? Create a manual key in Settings and set `MAILMOTH_API_KEY` instead. `set-secret` still stores a key you made by hand.
+Or without a global install: `npx -y @mussitech/mailmoth@0 login` (prefix any command below the same way). To update, run the same install command again. With nvm or another Node version manager, a global install belongs to the Node version that ran it: install again after you switch versions.
+
+`login` needs a real terminal and a person to approve it: it stops at once in a non-interactive shell (an AI agent's, CI), so run it yourself. A machine keeps one key; running `login` again asks before replacing it. A key you made by hand and stored with `set-secret` stays valid on the server until you revoke it in Settings.
+
+No person at the machine (CI, a server, a container)? Create a manual key in Settings and set `MAILMOTH_API_KEY` instead. `set-secret` stores a key you made by hand.
 
 3. Wait for the mail your test triggers:
 
 ```sh
-npx -y @mussitech/mailmoth@0 wait --address you+run-1@mailmoth.dev --otp
+mailmoth wait --address you+run-1@mailmoth.dev --otp
 ```
 
 Requires Node 24 or newer.
