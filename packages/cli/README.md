@@ -152,6 +152,36 @@ class MailmothError extends Error { status?: number; code?: string; cursor?: str
 - A stored key is only sent to `https://mailmoth.dev`: with a custom `baseUrl` pass `apiKey` or set `MAILMOTH_API_KEY` (else `code: "explicit_key_required"`; no key at all is `"no_api_key"`).
 - A `429` honors the server's `Retry-After`; network errors and 5xx are retried with backoff.
 
+## Playwright plugin
+
+`@mussitech/mailmoth/playwright` gives your Playwright tests an `inbox` fixture: a fresh `you+<tag>@mailmoth.dev` address per test (the tag is unique per test and per worker, so parallel runs never collide). It needs `@playwright/test` `>=1.50.0 <2` (an optional peer: CLI users download nothing extra) and a slug you reserved on mailmoth.dev: set it in `MAILMOTH_SLUG` (or `test.use({ mailmoth: { slug: "..." } })`). The key is read as for the library: `MAILMOTH_API_KEY`, else the key from `mailmoth login`.
+
+```ts
+import { expect, test } from "@mussitech/mailmoth/playwright";
+
+test("signup sends a code, then a link", async ({ page, inbox }) => {
+  await page.goto("/signup");
+  await page.getByLabel("Email").fill(inbox.address);
+  await page.getByRole("button", { name: "Sign up" }).click();
+
+  await page.getByLabel("Code").fill(await inbox.otp());
+  await inbox.followLink(page, "verify"); // opens the link in this test's page
+  await expect(page.getByText("Welcome")).toBeVisible();
+});
+```
+
+```ts
+inbox.address: string;  inbox.tag: string;                           // you+pw-w0-1a2b3c4d5e@mailmoth.dev
+inbox.otp(o?: WaitOptions): Promise<string>;                          // waits for a mail with a code
+inbox.link(kind: "verify" | "reset" | "magic", o?: WaitOptions): Promise<string>; // refuses a flagged link
+inbox.followLink<R>(page: { goto(url: string): Promise<R> }, kind, o?: WaitOptions): Promise<R>; // page.goto(link): the browser opens it, never the server
+inbox.expect(filter?: ExpectFilter, o?: ExpectOptions): Promise<ExpectResult>;    // the SDK's expect: a miss is a result
+// WaitOptions: { timeoutMs?, signal?, subjectRegex?, bodyRegex?, filter?: ExpectFilter }
+// test.use({ mailmoth: { slug?, apiKey?, baseUrl?, timeoutMs? } })   // timeoutMs default 20000, cut to what the test timeout leaves
+```
+
+Mail already received counts. Each kind of wait keeps its own position (`otp()`, `link(kind)` per kind, `expect()`): a repeat of the same kind waits for the next mail, while one mail that holds both a code and a link still serves `otp()` and `link(kind)`. A wait that finds nothing throws an error naming the address, the filter and the time it waited; a missing or rejected key says to run `mailmoth login` or set `MAILMOTH_API_KEY`, and a slug you do not own is named. The key and the slug are checked once per worker, before the app flow. `inbox` never launches a browser; only the `page` you pass to `followLink` does. A different `test.use({ mailmoth })` in another file restarts the workers.
+
 ## Limits
 
 Free tier, managed by the service: 5 slugs per account by default (unused for 30 days expires; a released slug is locked for 6 months), 200 messages per day and 50 messages per inbox by default, and rate limits on the API and MCP (`429` with `Retry-After`).

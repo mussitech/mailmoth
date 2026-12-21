@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.0 (2026-12-21)
+
+- New Playwright plugin, `@mussitech/mailmoth/playwright`: an `inbox` test fixture with a fresh address per test (unique per test and worker), `otp()`, `link()`, `followLink()` and `expect()`. `@playwright/test` `>=1.50.0 <2` is an optional peer dependency; the CLI and the library need nothing extra. Free tier, no server change.
+
 ## 0.4.1 (2026-12-21)
 
 - Listed in the official MCP Registry as `io.github.mussitech/mailmoth` (remote `https://mailmoth.dev/mcp` and the npm package). The package carries `mcpName` for it.

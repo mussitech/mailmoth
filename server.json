@@ -3,7 +3,7 @@
   "name": "io.github.mussitech/mailmoth",
   "title": "Mailmoth",
   "description": "Test inboxes for apps you own: create an address, wait for the email, read the OTP or link.",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "websiteUrl": "https://mailmoth.dev/en/docs/mcp-remote",
   "repository": {
     "url": "https://github.com/mussitech/mailmoth",
@@ -43,7 +43,7 @@
     {
       "registryType": "npm",
       "identifier": "@mussitech/mailmoth",
-      "version": "0.4.1",
+      "version": "0.5.0",
       "runtimeHint": "npx",
       "transport": {
         "type": "stdio"

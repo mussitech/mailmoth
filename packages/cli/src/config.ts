@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-export const VERSION = "0.4.1";
+export const VERSION = "0.5.0";
 export const DEFAULT_ORIGIN = "https://mailmoth.dev";
 export const MAIL_DOMAIN = "mailmoth.dev";
 export const KEY_ENV = "MAILMOTH_API_KEY";
