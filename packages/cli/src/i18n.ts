@@ -83,6 +83,8 @@ const en = {
   "login.t.whoami.ro": "read-only",
   "login.o.notaccepted":
     "The server did not accept the logout, and the key {p} still works. It was kept here. Revoke it in Settings > Devices and keys.",
+  "help.key":
+    "Key: MAILMOTH_API_KEY (CI, servers), else the key stored by mailmoth login or set-secret\n(macOS Keychain, Linux Secret Service, else a 0600 file in the config dir; native Windows is not validated, use WSL).",
 } as const;
 
 export type Key = keyof typeof en;
@@ -165,6 +167,8 @@ const ptBR: Record<Key, string> = {
   "login.t.whoami.ro": "somente leitura",
   "login.o.notaccepted":
     "O servidor não aceitou o logout e a chave {p} ainda funciona. Ela foi mantida aqui. Revogue em Configurações > Dispositivos e chaves.",
+  "help.key":
+    "Chave: MAILMOTH_API_KEY (CI, servidores), senão a chave guardada por mailmoth login ou set-secret\n(Keychain do macOS, Secret Service do Linux, senão um arquivo 0600 na pasta de config; o Windows nativo não foi validado, use WSL).",
 };
 
 const CATALOGS: Record<Locale, Record<Key, string>> = { en, "pt-BR": ptBR };

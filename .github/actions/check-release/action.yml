@@ -1,0 +1,30 @@
+name: Check release files agree
+description: >-
+  Fails unless the tag, packages/cli/package.json and server.json agree on the version, and the MCP Registry
+  name matches the package mcpName. Run it before anything is published.
+runs:
+  using: composite
+  steps:
+    - name: Compare tag, package.json and server.json
+      shell: bash
+      env:
+        TAG: ${{ github.ref_name }}
+      run: |
+        node -e '
+        const fs = require("node:fs");
+        const read = (f) => JSON.parse(fs.readFileSync(f, "utf8"));
+        const pkg = read("packages/cli/package.json");
+        const srv = read("server.json");
+        const errors = [];
+        if (process.env.TAG !== `v${pkg.version}`) errors.push(`tag ${process.env.TAG} does not match package version ${pkg.version}`);
+        if (srv.version !== pkg.version) errors.push(`server.json version ${srv.version} does not match package version ${pkg.version}`);
+        if (srv.name !== pkg.mcpName) errors.push(`server.json name ${srv.name} does not match package mcpName ${pkg.mcpName}`);
+        const npm = (srv.packages ?? []).filter((p) => p.registryType === "npm");
+        if (npm.length === 0) errors.push("server.json has no npm package");
+        for (const p of npm) {
+          if (p.identifier !== pkg.name) errors.push(`server.json package ${p.identifier} is not ${pkg.name}`);
+          if (p.version !== pkg.version) errors.push(`server.json package version ${p.version} does not match package version ${pkg.version}`);
+        }
+        for (const e of errors) console.log(`::error::${e}`);
+        process.exit(errors.length === 0 ? 0 : 1);
+        '

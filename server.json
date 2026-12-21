@@ -1,0 +1,67 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.mussitech/mailmoth",
+  "title": "Mailmoth",
+  "description": "Test inboxes for apps you own: create an address, wait for the email, read the OTP or link.",
+  "version": "0.4.1",
+  "websiteUrl": "https://mailmoth.dev/en/docs/mcp-remote",
+  "repository": {
+    "url": "https://github.com/mussitech/mailmoth",
+    "source": "github",
+    "subfolder": "packages/cli"
+  },
+  "icons": [
+    {
+      "src": "https://mailmoth.dev/assets/apple-touch-icon.png",
+      "mimeType": "image/png",
+      "sizes": ["180x180"]
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://mailmoth.dev/mcp",
+      "headers": [
+        {
+          "name": "Authorization",
+          "description": "Mailmoth API key, sent as a bearer token.",
+          "value": "Bearer {api_key}",
+          "isRequired": true,
+          "isSecret": true,
+          "variables": {
+            "api_key": {
+              "description": "API key (mm_live_...) from Settings on mailmoth.dev.",
+              "isRequired": true,
+              "isSecret": true
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@mussitech/mailmoth",
+      "version": "0.4.1",
+      "runtimeHint": "npx",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ],
+      "environmentVariables": [
+        {
+          "name": "MAILMOTH_API_KEY",
+          "description": "Mailmoth API key. Not needed on a machine connected with `mailmoth login`.",
+          "isRequired": false,
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}

@@ -84,9 +84,6 @@ const HELP = `mailmoth ${VERSION}: disposable inboxes for tests and AI agents
   mailmoth messages list [--address a] [--limit n] [--json]
   mailmoth messages get <id> [--json]
   mailmoth mcp                             stdio MCP bridge to ${MAIL_DOMAIN}/mcp using the stored key
-
-Key: MAILMOTH_API_KEY (CI, servers), else the key stored by mailmoth login or set-secret
-(OS keychain, else a 0600 file in the config dir).
 `;
 
 class UsageError extends Error {}
@@ -104,6 +101,9 @@ export function parseAddress(address: string): { slug: string; tag: string | und
   if (slug === "" || tag === "") throw new UsageError("Empty slug or tag in the address.");
   return { slug, tag };
 }
+
+/** Longest `--otp-length` the server accepts (FILTER_MAX_OTP_LENGTH in core; a test keeps them equal). */
+export const OTP_LENGTH_MAX = 32;
 
 function toInt(value: string | undefined, name: string, min: number, max: number, dflt: number) {
   if (value === undefined) return dflt;
@@ -335,7 +335,8 @@ function filterOf(v: ExpectValues): ExpectFilter | undefined {
   }
   const otp: NonNullable<ExpectMatch["otp"]> = {};
   if (v.otp === true) otp.present = true;
-  if (v["otp-length"] !== undefined) otp.length = toInt(v["otp-length"], "otp-length", 1, 64, 6);
+  if (v["otp-length"] !== undefined)
+    otp.length = toInt(v["otp-length"], "otp-length", 1, OTP_LENGTH_MAX, 6);
   if (Object.keys(otp).length > 0) match.otp = otp;
   const link: NonNullable<ExpectMatch["link"]> = {};
   const kind = v["link-kind"];
@@ -551,7 +552,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
       case "help":
       case "--help":
       case "-h":
-        io.out(HELP);
+        io.out(`${HELP}\n${translator(io.env)("help.key")}\n`);
         return 0;
       case "--version":
       case "-v":

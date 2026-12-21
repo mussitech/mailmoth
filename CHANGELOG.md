@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1 (2026-12-21)
+
+- Listed in the official MCP Registry as `io.github.mussitech/mailmoth` (remote `https://mailmoth.dev/mcp` and the npm package). The package carries `mcpName` for it.
+- CLI: `--otp-length` now stops at 32, the number the server accepts, with a clear error and no request (it allowed up to 64 before).
+- CLI: `--help` now says where the key is kept: macOS Keychain, Linux Secret Service, else a 0600 file; native Windows is not validated (use WSL). In English and Brazilian Portuguese (`LANG`).
+
 ## 0.4.0 (2026-12-21)
 
 - Accounts can now have up to 10 keys (devices and manual keys together), up from 3. New accounts in their probation window keep the lower cap.

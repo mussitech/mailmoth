@@ -4,6 +4,9 @@ name: Publish
 # makes npm provenance possible. Push a tag `v<version>` that matches packages/cli/package.json.
 # Auth is npm trusted publishing (OIDC, https://docs.npmjs.com/trusted-publishers): no long-lived token exists.
 # The `npm` environment has Marcelo as required reviewer, so every publish waits for his approval.
+# Job 2 lists the same release in the official MCP Registry (server.json). It needs job 1, so it cannot start before
+# the approved npm publish succeeded, and it holds no secret: GitHub OIDC only. A failure there leaves npm as it is;
+# re-run just that job (wait-for-npm and --skip-existing make it safe to repeat). Take-downs: registry-status.yml.
 on:
   push:
     tags: ["v*"]
@@ -21,17 +24,15 @@ jobs:
       id-token: write # npm provenance
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - name: npm CLI with trusted publishing (needs >= 11.5.1)
         run: npm install -g npm@11.5.1
-      - name: Tag must match package version
-        env:
-          TAG: ${{ github.ref_name }}
-        run: |
-          v=$(node -p "require('./packages/cli/package.json').version")
-          [ "$TAG" = "v$v" ] || { echo "::error::tag $TAG does not match version $v"; exit 1; }
+      - name: Tag, package.json and server.json must agree (before anything is published)
+        uses: ./.github/actions/check-release
       - name: Build
         working-directory: packages/cli
         # shortcut: no lockfile in the thin mirror; exact-pinned build tools, versions mirror mailmoth-core. Move to a lockfile if the toolchain grows.
@@ -42,3 +43,30 @@ jobs:
       - name: Publish
         working-directory: packages/cli
         run: npm publish --access public
+
+  registry:
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # No `environment:` on purpose: the approval of job 1 gates this one through `needs`, and OIDC is the only credential.
+    permissions:
+      contents: read
+      id-token: write # GitHub OIDC login to the MCP Registry (mcp-publisher login github-oidc)
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tag, package.json and server.json must agree
+        uses: ./.github/actions/check-release
+      - name: Install mcp-publisher (pinned, Sigstore-verified)
+        uses: ./.github/actions/install-mcp-publisher
+      - name: Wait for the exact npm version in server.json
+        run: ./mcp-publisher wait-for-npm --timeout 10m server.json
+      - name: Log in to the MCP Registry (GitHub OIDC)
+        run: ./mcp-publisher login github-oidc
+      - name: Publish to the MCP Registry
+        # --skip-existing: a re-run of an identical, already active version succeeds instead of failing.
+        run: ./mcp-publisher publish --skip-existing server.json
+      - name: Remove the registry token
+        if: always()
+        run: ./mcp-publisher logout

@@ -1,6 +1,6 @@
 {
   "name": "mailmoth",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Disposable inboxes for tests: create an address, wait for the email, read the OTP.",
   "homepage": "https://mailmoth.dev",
   "keywords": ["email", "otp", "testing", "disposable-inbox", "mcp"]

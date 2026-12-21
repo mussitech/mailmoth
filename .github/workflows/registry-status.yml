@@ -1,0 +1,66 @@
+name: MCP Registry status
+
+# Manual take-down or restore of the Mailmoth listing in the official MCP Registry, with no stored token:
+# GitHub OIDC only. Runs only from main and waits for approval of the `npm` environment (Marcelo is required reviewer).
+# `deprecated` keeps the version visible with a warning; `deleted` hides it. `active` undoes either.
+on:
+  workflow_dispatch:
+    inputs:
+      status:
+        description: New status
+        type: choice
+        required: true
+        options: [deprecated, deleted, active]
+      version:
+        description: Server version to change (for example 0.4.1), or "all" for every version
+        type: string
+        required: true
+      message:
+        description: Why (shown with the status, max 200 characters)
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  status:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write # GitHub OIDC login to the MCP Registry
+    env:
+      SERVER_NAME: io.github.mussitech/mailmoth
+      STATUS: ${{ inputs.status }}
+      VERSION: ${{ inputs.version }}
+      MESSAGE: ${{ inputs.message }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the inputs
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" == all || "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::version must be x.y.z or all"; exit 1; }
+          [ "${#MESSAGE}" -le 200 ] || { echo "::error::message is longer than 200 characters"; exit 1; }
+      - name: Install mcp-publisher (pinned, Sigstore-verified)
+        uses: ./.github/actions/install-mcp-publisher
+      - name: Log in to the MCP Registry (GitHub OIDC)
+        run: ./mcp-publisher login github-oidc
+      - name: Change the status
+        run: |
+          set -euo pipefail
+          args=(--status "$STATUS")
+          if [ -n "$MESSAGE" ]; then args+=(--message "$MESSAGE"); fi
+          if [ "$VERSION" = all ]; then
+            ./mcp-publisher status "${args[@]}" --all-versions --yes "$SERVER_NAME"
+          else
+            ./mcp-publisher status "${args[@]}" "$SERVER_NAME" "$VERSION"
+          fi
+      - name: Remove the registry token
+        if: always()
+        run: ./mcp-publisher logout
