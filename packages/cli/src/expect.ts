@@ -1,4 +1,5 @@
 import { ApiError, type ApiReply, failure } from "./api.ts";
+import { type ExpectVerdict, expectVerdict } from "./expect-verdict.ts";
 import {
   int,
   isMessageId,
@@ -54,17 +55,14 @@ export interface ExpectLink {
 
 export type ExpectReason = "timeout" | "no_match" | "matched" | "limit" | "unreadable";
 
-/**
- * The single answer to "did the expectation hold?", the same in both modes: `pass` (it held: a mail matched, or
- * with `none` nothing matched, verified), `fail` (it did not, verified: the timeout passed with every mail
- * examined, or with `none` a forbidden mail matched) or `unverified` (some mail was not examined: never read it as
- * either). Check this, not `reason === "timeout"`: a timeout after a skipped mail is `unverified`. (The CLI's
- * `--json` adds `error` when the call itself failed.)
- */
-export type ExpectVerdict = "pass" | "fail" | "unverified";
+export type { ExpectVerdict };
 
 type Raw = ({ ok: true } & ExpectDetail) | ({ ok: false; reason: ExpectReason } & ExpectDetail);
-export type ExpectOutcome = Raw & { verdict: ExpectVerdict };
+export type ExpectOutcome = Raw & {
+  verdict: ExpectVerdict;
+  /** The next call of the chain must state `prior`: some mail was never examined (here or earlier). */
+  priorNeeded: boolean;
+};
 
 /** Filled as the call goes, so a failure (which throws) still knows the last cursor and what was skipped. */
 export interface ExpectProgress {
@@ -100,6 +98,8 @@ export interface ExpectRequest {
    */
   subject?: RegExp;
   body?: RegExp;
+  /** An earlier answer of the same chain was unverified (`--prior-unverified`): absence-based verdicts stay unverified. */
+  prior?: boolean;
   key: string;
   /** Optional: updated live with the last cursor and the skipped mail, for the caller's error path. */
   progress?: ExpectProgress;
@@ -180,20 +180,25 @@ function unreadableMail(message: Row, why: string): SeenMail {
 }
 
 /**
- * The expect loop. The server examines the structured filter; this adds local regexes. A local miss moves the
- * cursor past that mail and asks again until the deadline, so no mail is lost or examined twice. Local rules are
- * three-valued: a regex that could not be evaluated (no text, text cut at the cap, read failed) is UNKNOWN, never
- * a miss. Unknown and transient is retried; after 3 attempts `expect` steps past it (reported in `skipped`),
- * `expect_none` never does (a pass would claim a mail was examined that was not). Unknown and permanent: `expect`
- * steps past at once, `expect_none` stops with `unreadable`.
+ * The expect loop. The server examines the structured filter (and retries its own transient reads, then skips the
+ * mail in `expect` mode); this adds local regexes. A local miss moves the cursor past that mail and asks again until
+ * the deadline, so no mail is lost or examined twice. Local rules are three-valued: a regex that could not be
+ * evaluated (no text, text cut at the cap, read failed) is UNKNOWN, never a miss. Unknown and transient is retried;
+ * after 3 attempts `expect` steps past it (reported in `skipped`), `expect_none` never does (a pass would claim a
+ * mail was examined that was not). Unknown and permanent: `expect` steps past at once, `expect_none` stops with
+ * `unreadable`. The verdict itself is the shared `expectVerdict` rule.
  */
 export async function expectMessage(d: WaitDeps, o: ExpectRequest): Promise<ExpectOutcome> {
   const raw = await expectLoop(d, o);
-  let verdict: ExpectVerdict;
-  if (raw.ok) verdict = o.none && raw.skipped.length > 0 ? "unverified" : "pass";
-  else if (raw.reason === "matched") verdict = "fail";
-  else verdict = raw.reason === "timeout" && raw.skipped.length === 0 ? "fail" : "unverified";
-  return { ...raw, verdict };
+  // The server's own answer carries the same `verdict`; this one covers the whole chain of calls and the local regexes.
+  const verdict = expectVerdict({
+    none: o.none,
+    ok: raw.ok,
+    reason: raw.ok ? undefined : raw.reason,
+    skipped: raw.skipped.length,
+    prior: o.prior === true,
+  });
+  return { ...raw, verdict, priorNeeded: o.prior === true || raw.skipped.length > 0 };
 }
 
 async function expectLoop(d: WaitDeps, o: ExpectRequest): Promise<Raw> {

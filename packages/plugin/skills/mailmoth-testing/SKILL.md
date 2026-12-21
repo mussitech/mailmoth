@@ -28,13 +28,15 @@ Setup (once, by the user): run `mailmoth set-secret` and paste the API key. The 
 
 ## Judging the answer
 
-MCP has no `verdict` field: judge the whole chain of calls, not one answer. A chain is every call you make for one expectation (retries, `after` steps, resumes after a `429`/`503`). Carry every `skipped` entry and every `seq` you stepped past yourself.
+The server decides. Read the answer's `verdict` (`pass`, `fail` or `unverified`) and nothing else: never judge from `reason` or from the email. Every answer has it, also a `429` or `503` (those are `unverified`).
 
-- `expect`, `ok: true`: pass. Use the `otp` or `link`.
-- Final `reason: timeout`, with nothing skipped or stepped past anywhere in the chain: fail. Report it as a finding about the app under test; do not guess the code.
-- Not verified, never a finding: a skipped or stepped-past mail earlier in the chain, `reason: no_match` (the re-wait budget was spent), `limit`, `unreadable`, or a cursor-less `503`/`429` on a call that had no `after` (its window is lost: re-read the start with `list_messages`, or rerun from a cursor taken before triggering the mail). A `503` while the API is paused and a per-key `429` come without a cursor: nothing was read, retry with the same `after`. Do not report "the app did not send the mail" from these.
-- `reason: unreadable` (a body rule depends on text that could not be fully read): if `seen` shows a transient one (`inconclusive`, not `permanent`), the call stopped with the cursor before that mail: retry with the same `cursor`; after 3 attempts in total, about 5 s apart, step past it with `after` set to its `seq`, knowing it was not examined (the chain is now not verified). A `permanent` one (object gone, text cut at the caps, or no visible text) cannot be read by any retry: `expect` skips it, goes on (a later mail can still match) and lists it in `skipped`. It stays not verified: `get_message` shows only the text part (cut at 8000 characters), not everything the body rule judges, so it is a look, never proof of absence. Never parse `failed`; use `inconclusive` and `permanent`.
-- "No email must arrive": `mode: "expect_none"`, with a cursor taken before you trigger the mail: `after: "0"` on a fresh address, the `cursor` of your previous call on a reused one (0 would count the mail you already asked for as forbidden). Never leave `after` out: the wait would start at the current cursor and miss mail that arrived before the call. `ok: true` is a pass only if nothing was skipped or stepped past anywhere in the chain, otherwise it is not verified; `matched` is a fail; `limit` and `unreadable` are not verified, never a pass.
+- `pass`: the expectation held. Use the `otp` or `link`.
+- `fail`: it verifiably did not. Report it as a finding about the app under test; do not guess the code.
+- `unverified`: not proven, never a finding. Do not report "the app did not send the mail" from it.
+- Chain: pass the answer's `cursor` as `after` on the next call. When the answer has `prior_needed: true`, also send `prior: "unverified"` on every later call of the chain (a mail was not examined, so a later timeout or `expect_none` pass comes back `unverified`). When it is `false`, send no `prior`.
+- A refusal on a call that had no `after` has no cursor: its window is lost, re-read the start with `list_messages`, or rerun from a cursor taken before triggering the mail.
+- `reason: unreadable`: the server already retried the read 3 times and `expect` steps past the mail (listed in `skipped`). If time ran out first (a low `timeout`), the cursor is before that mail: call again with the same cursor and a longer `timeout`, or step past it with `after` set to its `seq` and `prior: "unverified"`. Never parse `failed`.
+- "No email must arrive": `mode: "expect_none"`, with a cursor taken before you trigger the mail: `after: "0"` on a fresh address, the `cursor` of your previous call on a reused one (0 would count the mail you already asked for as forbidden). Never leave `after` out: the wait would start at the current cursor and miss mail that arrived before the call.
 
 ## Resend: get the NEW code
 

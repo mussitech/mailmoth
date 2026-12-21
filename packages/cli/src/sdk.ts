@@ -104,6 +104,11 @@ export interface ExpectOptions extends CallOptions {
   /** expect_none: `ok` when nothing matches by the deadline. */
   none?: boolean;
   /**
+   * Set `"unverified"` when an earlier result of the same chain had `priorNeeded: true` (a mail was not examined):
+   * a timeout or an expect_none pass is then `unverified`, never `fail`/`pass`. A match always stays a pass.
+   */
+  prior?: "unverified";
+  /**
    * Regexes applied HERE, on your own CPU, never sent to the server. Subject input is capped at 1000
    * characters and body text at 64 KB, but a catastrophic pattern of yours can still hang your process.
    * `g`/`y` flags are ignored. Mail that misses is skipped by cursor, never lost.
@@ -121,6 +126,8 @@ interface ExpectBase {
   link?: ExpectLink;
   /** Pass as `after` next time. Undefined only when no server call completed. */
   cursor?: string;
+  /** True when the next call of the chain must pass `prior: "unverified"` (a mail was not examined, here or earlier). */
+  priorNeeded: boolean;
   /** What the last server answer saw (at most 5). */
   seen: SeenMail[];
   /** Mails stepped past because they could not be read: NOT examined. */
@@ -161,6 +168,8 @@ export class MailmothError extends Error {
   cursor?: string;
   /** On a failed `expect`: mail that was skipped and never examined. */
   skipped?: SeenMail[];
+  /** On a failed `expect`: resume with `prior: "unverified"` (a mail was not examined, here or earlier). */
+  priorNeeded?: boolean;
   constructor(message: string, opts: { status?: number; code?: string; cause?: unknown } = {}) {
     super(message, opts.cause === undefined ? undefined : { cause: opts.cause });
     this.name = "MailmothError";
@@ -283,6 +292,7 @@ function fromDetail(row: Row): Message {
 function resultOf(out: ExpectOutcome): ExpectResult {
   const base: ExpectBase = {
     verdict: out.verdict,
+    priorNeeded: out.priorNeeded,
     ...(out.message === undefined ? {} : { message: fromItem(out.message) }),
     ...(out.otp === undefined ? {} : { otp: out.otp }),
     ...(out.link === undefined ? {} : { link: out.link }),
@@ -387,6 +397,7 @@ export class Mailmoth {
           after: o.after,
           timeoutMs,
           none: o.none === true,
+          prior: o.prior === "unverified",
           ...(o.subjectRegex === undefined ? {} : { subject: o.subjectRegex }),
           ...(o.bodyRegex === undefined ? {} : { body: o.bodyRegex }),
           key,
@@ -399,6 +410,7 @@ export class Mailmoth {
       // Resume point: where the last fully judged mail ended, and what was skipped unexamined.
       if (progress.cursor !== undefined) mapped.cursor = progress.cursor;
       mapped.skipped = progress.skipped;
+      mapped.priorNeeded = o.prior === "unverified" || progress.skipped.length > 0;
       throw mapped;
     }
   }

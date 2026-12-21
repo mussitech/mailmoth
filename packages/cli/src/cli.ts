@@ -48,7 +48,7 @@ const HELP = `mailmoth ${VERSION}: disposable inboxes for tests and AI agents
         waits for the next mail; --otp prints only the code. Without --after it sees mail
         that arrives from now on; with a fresh address use --after 0 to include mail that
         already arrived. Exit 0 found, 2 timeout, 1 error (a timeout prints the cursor).
-  mailmoth expect -a <address> [filters] [--none] [--timeout s] [--after seq] [--json]
+  mailmoth expect -a <address> [filters] [--none] [--timeout s] [--after seq] [--prior-unverified] [--json]
         waits for a mail that matches, prints its code (or link) on stdout. Filters (all must hold):
           --from <addr|text>  --from-domain <d>  --subject-all <a,b>  --subject-none <x>
           --otp  --otp-length <n>  --link-kind <verify|reset|magic>  --link-host <h>  --clean
@@ -62,7 +62,9 @@ const HELP = `mailmoth ${VERSION}: disposable inboxes for tests and AI agents
         (expect, as wait), or a mail matched (--none). 1: usage error or error. 3: could not verify,
         in both modes: a mail was not examined (unreadable, skipped by the server, re-wait limit,
         out of time near the end); never read it as "nothing matched". A miss prints the cursor.
-        --json always has verdict (pass|fail|unverified|error), cursor (null if unknown) and skipped.
+        --json always has verdict (pass|fail|unverified|error), cursor (null if unknown), skipped and priorNeeded.
+        After exit 3 resume with the printed --after; add --prior-unverified when it says so (a mail was not
+        examined): a later timeout or --none pass is then exit 3 too, never read as "nothing matched".
   mailmoth messages list [--address a] [--limit n] [--json]
   mailmoth messages get <id> [--json]
   mailmoth mcp                             stdio MCP bridge to ${MAIL_DOMAIN}/mcp using the stored key
@@ -257,6 +259,7 @@ const EXPECT_OPTIONS = {
   clean: { type: "boolean" },
   "body-all": { type: "string", multiple: true },
   none: { type: "boolean" },
+  "prior-unverified": { type: "boolean" },
   timeout: { type: "string" },
   after: { type: "string" },
   json: { type: "boolean" },
@@ -353,7 +356,7 @@ function warnSkipped(io: Io, skipped: SeenMail[]): void {
   for (const s of skipped) {
     const subject = safeText(Array.from(s.subject).slice(0, 60).join(""), true);
     io.err(
-      `mailmoth: mail NOT examined (skipped): seq=${safeText(s.seq, true)} id=${safeText(s.id, true)}${subject === "" ? "" : ` "${subject}"`} (resume with --after ${safeText(s.seq, true)})\n`,
+      `mailmoth: mail NOT examined (skipped): seq=${safeText(s.seq, true)} id=${safeText(s.id, true)}${subject === "" ? "" : ` "${subject}"`} (resume with --after ${safeText(s.seq, true)} --prior-unverified)\n`,
     );
   }
 }
@@ -381,6 +384,7 @@ async function expectCmd(io: Io, args: string[]): Promise<number> {
         after: v.after,
         timeoutMs,
         none: v.none === true,
+        prior: v["prior-unverified"] === true,
         ...(subject === undefined ? {} : { subject }),
         ...(body === undefined ? {} : { body }),
         key,
@@ -388,6 +392,11 @@ async function expectCmd(io: Io, args: string[]): Promise<number> {
       },
     );
     warnSkipped(io, out.skipped);
+    if (out.verdict === "unverified") {
+      io.err(
+        `mailmoth: unverified: resume with --after ${out.cursor ?? "<cursor>"}${out.priorNeeded ? " --prior-unverified" : ""}\n`,
+      );
+    }
     if (v.json === true) io.out(`${JSON.stringify({ ...out, cursor: out.cursor ?? null })}\n`);
     if (out.ok) {
       const value = pick(out, v);
@@ -408,10 +417,15 @@ async function expectCmd(io: Io, args: string[]): Promise<number> {
     io.err(`mailmoth: ${message}\n`);
     // The last known cursor and every skipped mail survive the error (resume with --after).
     warnSkipped(io, progress.skipped);
-    if (progress.cursor !== undefined) io.err(`cursor=${progress.cursor}\n`);
+    const priorNeeded = args.includes("--prior-unverified") || progress.skipped.length > 0;
+    if (progress.cursor !== undefined) {
+      io.err(
+        `cursor=${progress.cursor}${priorNeeded ? " (resume with --after and --prior-unverified)" : ""}\n`,
+      );
+    }
     if (args.includes("--json")) {
       io.out(
-        `${JSON.stringify({ ok: false, reason: "error", verdict: "error", error: message, cursor: progress.cursor ?? null, skipped: progress.skipped })}\n`,
+        `${JSON.stringify({ ok: false, reason: "error", verdict: "error", error: message, cursor: progress.cursor ?? null, skipped: progress.skipped, priorNeeded })}\n`,
       );
     }
     return EXIT_OF.error;
