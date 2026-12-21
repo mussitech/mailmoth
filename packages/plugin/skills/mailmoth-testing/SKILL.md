@@ -7,7 +7,7 @@ description: Test signup, OTP, magic-link and password-reset flows with a dispos
 
 Mailmoth is for testing apps you own or are authorized to test, not for signing up on real services or accounts the user needs to keep: mail is deleted after 24 h.
 
-Setup (once, by the user): run `mailmoth set-secret` and paste the API key. The key is never put in plugin or project files.
+Setup (once, by the user): run `mailmoth login`, which opens the browser; approve only if the code on the page matches the terminal. In CI or on a server with no person, create a manual key in Settings and set `MAILMOTH_API_KEY` (or run `mailmoth set-secret`). `mailmoth whoami` shows which key is in use. The key is never put in plugin or project files, and never printed. If a tool fails with "This machine was disconnected", ask the user to run `mailmoth login` again.
 
 ## Pattern
 

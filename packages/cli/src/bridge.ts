@@ -13,6 +13,8 @@ export interface BridgeDeps {
   key: string;
   fetch: typeof fetch;
   write: (line: string) => void;
+  /** What to tell the caller on a 401 (e.g. "this machine was disconnected"); the generic text when absent. */
+  unauthorized?: () => Promise<string | undefined>;
 }
 
 type Id = string | number | null;
@@ -63,8 +65,10 @@ export async function forward(line: string, d: BridgeDeps): Promise<void> {
     }
     const text = await readCapped(res.body, MAX_REPLY_BYTES);
     if (text === null) return fail(-32000, "The Mailmoth answer is too large.");
-    if (res.status === 401)
-      return fail(-32000, "Mailmoth rejected the API key (invalid or revoked).");
+    if (res.status === 401) {
+      const said = await d.unauthorized?.();
+      return fail(-32000, said ?? "Mailmoth rejected the API key (invalid or revoked).");
+    }
     if (res.status === 429) {
       return fail(
         -32000,

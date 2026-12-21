@@ -36,7 +36,7 @@ import { getWithRetry, waitForMessage } from "./wait.ts";
 
 export interface MailmothOptions {
   /**
-   * Default: MAILMOTH_API_KEY, then the key stored by `mailmoth set-secret`. With a custom
+   * Default: MAILMOTH_API_KEY, then the key stored by `mailmoth login` or `mailmoth set-secret`. With a custom
    * `baseUrl` only this option or MAILMOTH_API_KEY counts: a stored key is only sent to https://mailmoth.dev.
    */
   apiKey?: string;
@@ -179,7 +179,8 @@ export class MailmothError extends Error {
 }
 
 const MAX_RATE_LIMIT_RETRIES = 2;
-const NO_KEY = "No API key: pass apiKey, set MAILMOTH_API_KEY, or run `mailmoth set-secret`.";
+const NO_KEY =
+  "No API key: pass apiKey, set MAILMOTH_API_KEY (CI), or run `mailmoth login` on this machine.";
 const DEFAULT_TIMEOUT_MS = 60_000;
 
 function codeFor(status: number): string {

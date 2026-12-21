@@ -19,7 +19,9 @@ import {
   expectMessage,
   type SeenMail,
 } from "./expect.ts";
+import { translator } from "./i18n.ts";
 import { CLIENTS, type InstallDeps, install } from "./install.ts";
+import { login, logout, noteOverride, revokedMessage, whoami } from "./login.ts";
 import type { SecretStore } from "./secret-store.ts";
 import { int, isRow, type Row, safeText, str, strings, verdictOf } from "./util.ts";
 import { waitForMessage } from "./wait.ts";
@@ -36,11 +38,25 @@ export interface Io {
   writeLine: (line: string) => void;
   install: InstallDeps;
   now: () => number;
-  sleep: (ms: number) => Promise<void>;
+  /** Resolves after `ms`; rejects as soon as `signal` aborts (Ctrl-C). */
+  sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /** A person can answer prompts and approve in a browser (a TTY on stdin and stdout). */
+  interactive: boolean;
+  /** One line typed by the person; rejects when `signal` aborts. */
+  ask: (question: string) => Promise<string>;
+  /** Opens a URL in the browser without a shell; false when it could not. */
+  openUrl: (url: string) => Promise<boolean>;
+  /** Aborted on Ctrl-C. */
+  signal: AbortSignal;
+  hostname: () => string;
+  platform: string;
 }
 
 const HELP = `mailmoth ${VERSION}: disposable inboxes for tests and AI agents
 
+  mailmoth login                           connect this machine: approve in the browser, the key is stored here
+  mailmoth logout                          revoke this machine's login on the server, then remove the stored key
+  mailmoth whoami                          which key is in use (source, name, prefix; never the key itself)
   mailmoth set-secret                      store the API key (hidden prompt, or piped on stdin)
   mailmoth install <claude|codex|antigravity>   register the stdio bridge (the key is never written to a client config)
   mailmoth address new [--slug s]          a fresh slug+run-xxxx@${MAIL_DOMAIN} (nothing is written)
@@ -69,7 +85,8 @@ const HELP = `mailmoth ${VERSION}: disposable inboxes for tests and AI agents
   mailmoth messages get <id> [--json]
   mailmoth mcp                             stdio MCP bridge to ${MAIL_DOMAIN}/mcp using the stored key
 
-Key: MAILMOTH_API_KEY, else the OS keychain, else a 0600 file in the config dir.
+Key: MAILMOTH_API_KEY (CI, servers), else the key stored by mailmoth login or set-secret
+(OS keychain, else a 0600 file in the config dir).
 `;
 
 class UsageError extends Error {}
@@ -105,14 +122,18 @@ async function keyFor(io: Io, origin: string): Promise<string> {
     return explicit;
   }
   const key = await io.store.get();
-  if (key === undefined)
-    throw new UsageError("No API key stored. Run `mailmoth set-secret` first.");
+  if (key === undefined) throw new UsageError(translator(io.env)("login.t.nokey"));
   return key;
 }
 
-async function need(io: Io): Promise<{ key: string; client: ApiClient; origin: string }> {
+/** `args` are the command's own arguments: with --json the override note is left out. */
+async function need(
+  io: Io,
+  args: string[],
+): Promise<{ key: string; client: ApiClient; origin: string }> {
   const origin = resolveOrigin(io.env);
   const key = await keyFor(io, origin);
+  if (!args.includes("--json")) await noteOverride(io);
   return { key, origin, client: createClient({ origin, key, fetch: io.fetch }) };
 }
 
@@ -148,9 +169,7 @@ async function installCmd(io: Io, args: string[]): Promise<number> {
   for (const line of r.lines) io.out(`  ${line}\n`);
   if (r.backup !== undefined) io.out(`  backup: ${r.backup}\n`);
   if ((await io.store.get()) === undefined) {
-    io.out(
-      "  note: no API key stored yet. Run `mailmoth set-secret` before starting the client.\n",
-    );
+    io.out("  note: no API key stored yet. Run `mailmoth login` before starting the client.\n");
   }
   if (client === "antigravity") {
     io.out(
@@ -182,7 +201,7 @@ async function mcpCall(client: ApiClient, key: string, tool: string, args: Row):
 
 async function addressNew(io: Io, args: string[]): Promise<number> {
   const { values } = parseArgs({ args, options: { slug: { type: "string" } }, strict: true });
-  const { key, client } = await need(io);
+  const { key, client } = await need(io, args);
   const out = await mcpCall(
     client,
     key,
@@ -224,7 +243,7 @@ async function waitCmd(io: Io, args: string[]): Promise<number> {
   const after = values.after;
   if (after !== undefined && !/^\d+$/.test(after))
     throw new UsageError("--after must be a seq (digits).");
-  const { key, client } = await need(io);
+  const { key, client } = await need(io, args);
   const out = await waitForMessage(
     { client, now: io.now, sleep: io.sleep },
     {
@@ -374,7 +393,7 @@ async function expectCmd(io: Io, args: string[]): Promise<number> {
     const subject = regexOf(v["subject-re"], "subject-re");
     const body = regexOf(v["body-re"], "body-re");
     const timeoutMs = toInt(v.timeout, "timeout", 0, 600, 30) * 1000;
-    const { key, client } = await need(io);
+    const { key, client } = await need(io, args);
     const out = await expectMessage(
       { client, now: io.now, sleep: io.sleep },
       {
@@ -413,8 +432,8 @@ async function expectCmd(io: Io, args: string[]): Promise<number> {
     io.err(`${out.reason}${cursor}\n`);
     return EXIT_OF[out.verdict];
   } catch (e) {
-    const message = safeText(e instanceof Error ? e.message : "Unexpected error.", true);
-    io.err(`mailmoth: ${message}\n`);
+    const { line, message } = await explain(io, e);
+    io.err(line);
     // The last known cursor and every skipped mail survive the error (resume with --after).
     warnSkipped(io, progress.skipped);
     const priorNeeded = args.includes("--prior-unverified") || progress.skipped.length > 0;
@@ -434,7 +453,7 @@ async function expectCmd(io: Io, args: string[]): Promise<number> {
 
 async function messagesCmd(io: Io, args: string[]): Promise<number> {
   const [sub, ...rest] = args;
-  const { key, client } = await need(io);
+  const { key, client } = await need(io, rest);
   if (sub === "list") {
     const { values } = parseArgs({
       args: rest,
@@ -501,8 +520,20 @@ async function mcpBridge(io: Io): Promise<number> {
     key,
     fetch: io.fetch,
     write: io.writeLine,
+    unauthorized: async () => (await revokedMessage(io))?.replace("\n", " "),
   });
   return 0;
+}
+
+/** What to print for a failure. A 401 on this machine's own login says the machine was disconnected. */
+async function explain(io: Io, e: unknown): Promise<{ line: string; message: string }> {
+  if (e instanceof ApiError && e.status === 401) {
+    const revoked = await revokedMessage(io);
+    if (revoked !== undefined)
+      return { line: `✗ ${revoked}\n`, message: revoked.split("\n")[0] ?? "" };
+  }
+  const message = safeText(e instanceof Error ? e.message : "Unexpected error.", true);
+  return { line: `mailmoth: ${message}\n`, message };
 }
 
 /** Runs one command; returns the exit code. Errors become one line on stderr, never a stack or the key. */
@@ -520,6 +551,15 @@ export async function run(argv: string[], io: Io): Promise<number> {
       case "-v":
         io.out(`${VERSION}\n`);
         return 0;
+      case "login":
+        if (rest.length > 0) throw new UsageError("mailmoth login takes no arguments.");
+        return await login(io);
+      case "logout":
+        if (rest.length > 0) throw new UsageError("mailmoth logout takes no arguments.");
+        return await logout(io);
+      case "whoami":
+        if (rest.length > 0) throw new UsageError("mailmoth whoami takes no arguments.");
+        return await whoami(io);
       case "set-secret":
         return await setSecret(io, rest);
       case "install":
@@ -539,8 +579,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
         throw new UsageError(`Unknown command: ${safeText(cmd, true)}. Try \`mailmoth --help\`.`);
     }
   } catch (e) {
-    const message = e instanceof Error ? e.message : "Unexpected error.";
-    io.err(`mailmoth: ${safeText(message, true)}\n`);
+    io.err((await explain(io, e)).line);
     return 1;
   }
 }

@@ -23,12 +23,14 @@ Reserve `slug@mailmoth.dev` and every `slug+tag@mailmoth.dev` (any tag, unlimite
 
 ## Quick start
 
-1. Create an account and an API key at [mailmoth.dev](https://mailmoth.dev).
-2. Store the key (hidden prompt, or piped on stdin):
+1. Create an account at [mailmoth.dev](https://mailmoth.dev).
+2. Connect this machine. The CLI opens your browser, shows a code, and you approve only if the code on the page is the same. The key is made on your machine and stored in your OS keychain (else a 0600 file); the server only keeps its hash:
 
 ```sh
-npx -y @mussitech/mailmoth@0 set-secret
+npx -y @mussitech/mailmoth@0 login
 ```
+
+No person at the machine (CI, a server, a container)? Create a manual key in Settings and set `MAILMOTH_API_KEY` instead. `set-secret` still stores a key you made by hand.
 
 3. Wait for the mail your test triggers:
 
@@ -60,7 +62,10 @@ npx -y @mussitech/mailmoth@0 install antigravity
 
 | Command                                                                                             | What it does                                                                                                               |
 | --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `mailmoth set-secret`                                                                               | Store the API key (OS keychain, else a 0600 file).                                                                         |
+| `mailmoth login`                                                                                    | Connect this machine: approve in the browser, the key is stored here. Needs a terminal; in CI use `MAILMOTH_API_KEY`.      |
+| `mailmoth logout`                                                                                   | Revoke this machine's login on the server, then remove the stored key. Says so when the server is unreachable.             |
+| `mailmoth whoami`                                                                                   | Which key is in use (environment, login or `set-secret`), its name and prefix. Never the key.                              |
+| `mailmoth set-secret`                                                                               | Store an API key you made by hand (OS keychain, else a 0600 file).                                                         |
 | `mailmoth install <claude\|codex\|antigravity>`                                                     | Register the stdio MCP bridge in that client.                                                                              |
 | `mailmoth address new [--slug s]`                                                                   | A fresh `slug+run-xxxx@mailmoth.dev`. Nothing is written.                                                                  |
 | `mailmoth wait --address a [--timeout s] [--after seq] [--otp] [--json]`                            | Wait for the next mail. Exit 0 found, 2 timeout, 1 error. `--otp` prints only the code.                                    |
@@ -73,7 +78,7 @@ npx -y @mussitech/mailmoth@0 install antigravity
 
 Exit codes: `0` a match (`expect`) or nothing matched, verified (`--none`); `2` no match by the timeout (`expect`, as `wait`) or a forbidden mail matched (`--none`); `1` usage error or error; `3` could not verify, in both modes: a mail was not examined (unreadable, skipped by the server, re-wait limit, out of time near the end). Every skipped mail is named on stderr (with its `seq`, to resume with `--after` and `--prior-unverified`) and listed under `skipped` in `--json`, which also always has `verdict` (`pass`: the expectation held, `fail`: it verifiably did not, `unverified`: a mail was not examined, `error`: the call failed; the one field the exit code comes from: 0, 2, 3, 1) and `cursor` (null when unknown) and `priorNeeded` (true when a mail was not examined, here or earlier). After exit 3 resume with the printed `--after`; add `--prior-unverified` when it says so, so a later timeout or `--none` pass stays exit 3 (a match is still a pass). On an error the cursor is the last fully judged mail, so `--after <cursor>` re-examines the one that failed. In the SDK check `result.verdict`, not `reason === "timeout"`. `seen` is what the last server answer saw (at most 5). Every request carries `after`: without `--after` the account cursor is read first, so a retry after a dropped connection still finds the mail.
 
-The key is read from `MAILMOTH_API_KEY`, else the OS keychain, else the credentials file.
+The key is read from `MAILMOTH_API_KEY`, else the key stored by `login` or `set-secret` (OS keychain, else the credentials file). When `MAILMOTH_API_KEY` overrides a login on this machine, commands print one note on stderr (never with `--json` or `mcp`); `whoami` shows both, and asks the server for the key's name, access and masked account when it can. After an approval the CLI prints the masked account that approved it: if it is not yours, run `mailmoth logout`. `login` keeps polling through short outages; if it ends without an answer it says the login may have been approved, so check Settings > Devices and keys. `logout` removes the local key only after the server confirms the revocation. Messages of `login`, `logout` and `whoami` follow `LC_ALL`, `LC_MESSAGES` or `LANG` (English and Brazilian Portuguese; English when unknown). A revoked login fails with "This machine was disconnected"; other devices and keys keep working.
 
 ## JavaScript / TypeScript
 
@@ -82,7 +87,7 @@ The same package is a typed library for Playwright, Vitest and Jest. No dependen
 ```ts
 import { Mailmoth, MailmothError } from "@mussitech/mailmoth";
 
-const mm = new Mailmoth(); // apiKey: MAILMOTH_API_KEY, else the key from `set-secret`
+const mm = new Mailmoth(); // apiKey: MAILMOTH_API_KEY, else the key from `login` or `set-secret`
 const to = mm.address("you", `run-${Date.now()}`); // you+run-...@mailmoth.dev
 
 // ... trigger the signup in your app with `to` ...

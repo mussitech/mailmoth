@@ -22,7 +22,8 @@ export class ApiError extends Error {
 
 export interface ClientDeps {
   origin: string;
-  key: string;
+  /** Absent for the device-login calls, which carry no Authorization. */
+  key?: string;
   fetch: typeof fetch;
 }
 
@@ -39,10 +40,8 @@ export function retryAfterSeconds(headers: Headers): number {
 export function createClient(d: ClientDeps): ApiClient {
   return {
     async request(method, path, body, signal) {
-      const headers: Record<string, string> = {
-        authorization: `Bearer ${d.key}`,
-        accept: "application/json",
-      };
+      const headers: Record<string, string> = { accept: "application/json" };
+      if (d.key !== undefined) headers.authorization = `Bearer ${d.key}`;
       if (body !== undefined) headers["content-type"] = "application/json";
       const res = await d.fetch(new URL(path, d.origin), {
         method,

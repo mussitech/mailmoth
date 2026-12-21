@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0 (2026-12-21)
+
+- Accounts can now have up to 10 keys (devices and manual keys together), up from 3. New accounts in their probation window keep the lower cap.
+- CLI: new `mailmoth login`. The CLI makes the key on your machine, shows a code, opens your browser and stores the key only after you approve in the browser; the server keeps only its SHA-256 hash. Handles refusal, expiry, no browser (page and code are printed), Ctrl-C and a lost connection. Needs a terminal: in CI or without a TTY it fails at once and points to `MAILMOTH_API_KEY`. When this machine is already connected it asks before replacing the key.
+- CLI: new `mailmoth logout` (revokes this machine's key on the server, then removes the stored one; if the server cannot be reached or the key is a manual one, it says so and keeps the key) and `mailmoth whoami` (source, name and prefix of the key in use, never the key).
+- CLI: key order is unchanged (`MAILMOTH_API_KEY`, then the stored key, `apiKey` in the library first). When `MAILMOTH_API_KEY` overrides a login, commands print one note on stderr (not with `--json` or `mcp`). A revoked login fails with "This machine was disconnected". Messages follow `LANG` (English or Brazilian Portuguese).
+- CLI and library: with no key, the error suggests `mailmoth login` first and `MAILMOTH_API_KEY` for CI.
+- CLI: `login` waits out network errors, 5xx and rate limits until the code expires and prints the masked account that approved; `mcp` tells a revoked machine to run `mailmoth login`; `logout` double-checks a 401 before deleting the local key.
+- Claude Code plugin: the testing skill sets up with `mailmoth login`.
+
 ## 0.3.0
 
 - CLI and library: new `mailmoth expect` command and `inbox.expect()`. Describe the mail you need (sender, subject, code, link kind, clean links, body terms or regex) and get a verdict: `pass`, `fail` or `unverified`. Exit codes: 0 match, 2 no match, 1 error, 3 could not verify. `--none` asserts that no mail arrives.

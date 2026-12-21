@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
 import { chmod, mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { KEY_ENV, KEY_PATTERN } from "./config.ts";
+import { KEY_ENV, KEY_PATTERN, keyHash } from "./config.ts";
+import { isRow, str } from "./util.ts";
 
 /** Runs a program with optional stdin. The secret only ever goes through stdin, never argv. */
 export type Runner = (
@@ -30,14 +31,32 @@ export interface StoreDeps {
   run: Runner;
 }
 
+/** What `mailmoth login` knows about the key it stored. Never the key itself. */
+export interface LoginMeta {
+  name: string;
+  keyId: string;
+  /** The first 12 characters of the key (the server's `prefix`). */
+  prefix: string;
+}
+
 export interface SecretStore {
   /** Env var, then OS keychain, then the 0600 file. undefined when nothing is stored. */
   get(): Promise<string | undefined>;
-  /** Keychain when it works (verified by reading back), else the 0600 file. Returns where it went. */
-  set(key: string): Promise<string>;
+  /** Like `get`, but never the environment: only what this machine keeps (keychain, then file). */
+  getStored(): Promise<string | undefined>;
+  /** The login record for exactly this key, or undefined (a key from `set-secret` has none). */
+  login(key: string): Promise<LoginMeta | undefined>;
+  /**
+   * Keychain when it works (verified by reading back), else the 0600 file. Returns where it went.
+   * `login` records that the key came from `mailmoth login`; without it any older record is dropped.
+   */
+  set(key: string, login?: LoginMeta): Promise<string>;
+  /** Deletes the stored key and its login record (never the environment). */
+  remove(): Promise<void>;
 }
 
 const SERVICE = "mailmoth";
+const LOGIN_FILE = "login.json";
 const ACCOUNT = "api-key";
 
 export function credentialsPath(env: StoreDeps["env"], home: string, platform: NodeJS.Platform) {
@@ -74,6 +93,7 @@ function keychain(d: StoreDeps) {
           ["-i"],
           `add-generic-password -U -s ${SERVICE} -a ${ACCOUNT} -X ${hex(key)}\n`,
         ),
+      del: () => d.run("security", ["delete-generic-password", "-s", SERVICE, "-a", ACCOUNT]),
     };
   }
   if (d.platform === "linux") {
@@ -89,16 +109,17 @@ function keychain(d: StoreDeps) {
           ["store", "--label=Mailmoth API key", "service", SERVICE, "account", ACCOUNT],
           key,
         ),
+      del: () => d.run("secret-tool", ["clear", "service", SERVICE, "account", ACCOUNT]),
     };
   }
   return undefined;
 }
 
-async function writeSecretFile(path: string, key: string): Promise<void> {
+async function writeSecretFile(path: string, text: string): Promise<void> {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const tmp = `${path}.${process.pid}.tmp`;
   try {
-    await writeFile(tmp, `${key}\n`, { mode: 0o600, flag: "wx" });
+    await writeFile(tmp, `${text}\n`, { mode: 0o600, flag: "wx" });
     await chmod(tmp, 0o600); // the umask can only remove bits, but never rely on it
     await rename(tmp, path);
   } catch (err) {
@@ -122,25 +143,74 @@ async function readSecretFile(path: string, platform: NodeJS.Platform) {
 
 export function createStore(d: StoreDeps): SecretStore {
   const file = credentialsPath(d.env, d.home, d.platform);
+  const loginFile = join(dirname(file), LOGIN_FILE);
   const kc = keychain(d);
+
+  const getStored = async (): Promise<string | undefined> => {
+    const fromKc = kc === undefined ? undefined : await kc.get();
+    if (fromKc !== undefined && KEY_PATTERN.test(fromKc)) return fromKc;
+    return readSecretFile(file, d.platform);
+  };
+
+  const store = async (key: string): Promise<string> => {
+    if (kc !== undefined) {
+      const r = await kc.set(key);
+      if (r.code === 0 && (await kc.get()) === key) {
+        await unlink(file).catch(() => {}); // no stale copy next to the keychain entry
+        return kc.name;
+      }
+    }
+    await writeSecretFile(file, key);
+    // A keychain entry that could not be overwritten would still win on every read: drop it, then
+    // prove that reads now return the new key, or fail loudly (never "saved" while the old key is used).
+    if (kc !== undefined) await kc.del();
+    if ((await getStored()) !== key) {
+      throw new Error("the new key is not what reads return; remove the old keychain entry");
+    }
+    return file;
+  };
+
   return {
     async get() {
       const fromEnv = d.env[KEY_ENV];
       if (fromEnv !== undefined && fromEnv !== "") return fromEnv;
-      const fromKc = kc === undefined ? undefined : await kc.get();
-      if (fromKc !== undefined && KEY_PATTERN.test(fromKc)) return fromKc;
-      return readSecretFile(file, d.platform);
+      return getStored();
     },
-    async set(key) {
-      if (kc !== undefined) {
-        const r = await kc.set(key);
-        if (r.code === 0 && (await kc.get()) === key) {
-          await unlink(file).catch(() => {}); // no stale copy next to the keychain entry
-          return kc.name;
-        }
+    getStored,
+    async login(key) {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(await readFile(loginFile, "utf8"));
+      } catch {
+        return undefined;
       }
-      await writeSecretFile(file, key);
-      return file;
+      if (!isRow(parsed) || str(parsed, "hash") !== keyHash(key)) return undefined;
+      const name = str(parsed, "name");
+      const keyId = str(parsed, "keyId");
+      const prefix = str(parsed, "prefix");
+      return name === undefined || keyId === undefined || prefix === undefined
+        ? undefined
+        : { name, keyId, prefix };
+    },
+    async set(key, login) {
+      const where = await store(key);
+      await unlink(loginFile).catch(() => {});
+      // shortcut: the record is only a label for `whoami` and logout; if it cannot be written the
+      // key still works and shows as a manual one. Never a reason to fail a stored login.
+      if (login !== undefined) {
+        await writeSecretFile(loginFile, JSON.stringify({ hash: keyHash(key), ...login })).catch(
+          () => {},
+        );
+      }
+      return where;
+    },
+    async remove() {
+      if (kc !== undefined) await kc.del();
+      await unlink(file).catch(() => {});
+      await unlink(loginFile).catch(() => {});
+      if ((await getStored().catch(() => "unreadable")) !== undefined) {
+        throw new Error("the key is still there after deleting it");
+      }
     },
   };
 }

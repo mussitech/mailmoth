@@ -1,4 +1,6 @@
-export const VERSION = "0.3.0";
+import { createHash } from "node:crypto";
+
+export const VERSION = "0.4.0";
 export const DEFAULT_ORIGIN = "https://mailmoth.dev";
 export const MAIL_DOMAIN = "mailmoth.dev";
 export const KEY_ENV = "MAILMOTH_API_KEY";
@@ -10,6 +12,11 @@ export const KEY_PATTERN = /^mm_live_[0-9A-Za-z]{43}$/;
 /** The only part of a key that may be shown (the server's own `prefix`). */
 export function keyPrefix(key: string): string {
   return `${key.slice(0, 12)}…`;
+}
+
+/** SHA-256 of a key in lowercase hex: all the server ever learns of a key made by `mailmoth login`. */
+export function keyHash(key: string): string {
+  return createHash("sha256").update(key, "utf8").digest("hex");
 }
 
 /** The API origin: https only (a key never travels in clear text), except a loopback dev server. */

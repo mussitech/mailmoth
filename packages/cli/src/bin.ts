@@ -1,13 +1,20 @@
 #!/usr/bin/env node
 import { access } from "node:fs/promises";
-import { homedir } from "node:os";
+import { homedir, hostname } from "node:os";
+import { createInterface } from "node:readline/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { run } from "./cli.ts";
+import { openUrl } from "./open-url.ts";
 import { readSecretFromPipe, readSecretHidden } from "./prompt.ts";
 import { createStore, runProgram } from "./secret-store.ts";
 
 const env = process.env;
 const home = homedir();
+
+// Ctrl-C aborts the running command instead of killing the process mid-write: login says
+// "Cancelled" and stops polling, a wait stops sleeping.
+const cancel = new AbortController();
+process.once("SIGINT", () => cancel.abort());
 
 const code = await run(process.argv.slice(2), {
   env,
@@ -32,6 +39,21 @@ const code = await run(process.argv.slice(2), {
       ),
   },
   now: Date.now,
-  sleep: (ms) => sleep(ms),
+  sleep: (ms, signal) =>
+    sleep(ms, undefined, signal === undefined ? {} : { signal }).then(() => {}),
+  interactive: process.stdin.isTTY === true && process.stdout.isTTY === true,
+  ask: async (question) => {
+    const rl = createInterface({ input: process.stdin, output: process.stderr });
+    rl.on("SIGINT", () => cancel.abort());
+    try {
+      return await rl.question(question, { signal: cancel.signal });
+    } finally {
+      rl.close();
+    }
+  },
+  openUrl: (url) => openUrl(url, process.platform, env),
+  signal: cancel.signal,
+  hostname,
+  platform: process.platform,
 });
 process.exitCode = code;
