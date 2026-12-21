@@ -19,7 +19,13 @@
     "testing",
     "disposable-inbox",
     "mcp",
-    "cli"
+    "cli",
+    "playwright",
+    "email-testing",
+    "e2e",
+    "magic-link",
+    "mcp-server",
+    "ai-agents"
   ],
   "type": "module",
   "engines": {
