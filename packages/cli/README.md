@@ -27,11 +27,11 @@ Reserve `slug@mailmoth.dev` and every `slug+tag@mailmoth.dev` (any tag, unlimite
 2. Connect this machine. The CLI opens your browser, shows a code, and you approve only if the code on the page is the same. The key is made on your machine and stored in the macOS Keychain or the Linux Secret Service (else a 0600 file); the server only keeps its hash:
 
 ```sh
-npm install -g @mussitech/mailmoth@0
+npm install -g @mussitech/mailmoth@latest
 mailmoth login
 ```
 
-Or without a global install: `npx -y @mussitech/mailmoth@0 login` (prefix any command below the same way). To update, run the same install command again. With nvm or another Node version manager, a global install belongs to the Node version that ran it: install again after you switch versions.
+Or without a global install: `npx -y @mussitech/mailmoth@latest login` (prefix any command below the same way). To update, run the same install command again. With nvm or another Node version manager, a global install belongs to the Node version that ran it: install again after you switch versions.
 
 `login` needs a real terminal and a person to approve it: it stops at once in a non-interactive shell (an AI agent's, CI), so run it yourself. A machine keeps one key; running `login` again asks before replacing it. A key you made by hand and stored with `set-secret` stays valid on the server until you revoke it in Settings.
 
@@ -59,8 +59,8 @@ Requires Node 24 or newer. macOS and Linux (including WSL) are supported; native
 **Codex and Antigravity** (registers the local stdio bridge; the key is never written to the client config):
 
 ```sh
-npx -y @mussitech/mailmoth@0 install codex
-npx -y @mussitech/mailmoth@0 install antigravity
+npx -y @mussitech/mailmoth@latest install codex
+npx -y @mussitech/mailmoth@latest install antigravity
 ```
 
 **Remote MCP** (any client with HTTP MCP): `https://mailmoth.dev/mcp` with `Authorization: Bearer <your key>`.
