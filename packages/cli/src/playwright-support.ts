@@ -131,7 +131,7 @@ function describeMiss(
     : "";
   const hint =
     result.reason === "timeout"
-      ? " Check that the app sent it to exactly this address. Mailmoth rejects mail at SMTP time, storing nothing, when the address is not reserved by your account or a limit is over (daily message cap, per-inbox cap), so the app may have sent it. To wait longer: test.setTimeout(ms) and test.use({ mailmoth: { timeoutMs } }), or timeoutMs per call."
+      ? " Check that the app sent it to exactly this address. Mailmoth rejects mail at SMTP time, storing nothing, when the address is not reserved by your account or the daily message cap is over, so the app may have sent it. A full inbox drops its oldest messages, and +tag addresses share the slug's cap. To wait longer: test.setTimeout(ms) and test.use({ mailmoth: { timeoutMs } }), or timeoutMs per call."
       : " The mail could not be judged; retry the test.";
   return `${head}${seen === "" ? " No mail was seen." : ` Mail seen but not matching: ${seen}.`}${cut}${hint}`;
 }
